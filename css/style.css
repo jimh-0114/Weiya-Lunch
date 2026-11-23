@@ -695,3 +695,6 @@ body.is-preview .bottom button { pointer-events: none; }
 /* 題目提前發布的倒數 */
 .dial.ready { background: conic-gradient(var(--green) 100%, var(--paper-2) 0); }
 .dial.ready span { color: var(--green); }
+/* 封面提示：告訴主持人點一下開始 */
+.screen main > .cover-hint { position: absolute; left: 50%; bottom: 3.5vh; transform: translateX(-50%); z-index: 3; padding: .35em 1.4em; border-radius: 999px; background: rgba(255,250,240,.88); color: var(--blue); font-weight: 800; font-size: .95em; letter-spacing: .15em; box-shadow: 0 0 0 1.5px var(--blue-l), 0 .3em .8em rgba(31,58,87,.15); animation: hintPulse 2.4s ease-in-out infinite; pointer-events: none; white-space: nowrap; }
+@keyframes hintPulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }

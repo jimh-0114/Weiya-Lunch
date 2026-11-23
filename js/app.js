@@ -320,7 +320,8 @@
       const L = S.lobby, justOpened = openedSeen ? L.opened.filter(k => !openedSeen.includes(k)) : [];
       openedSeen = L.opened.slice();
       justFlipped = justOpened.includes(L.current);
-      if (L.cover) return `<div class="cover enter"><img src="assets/cover.jpg" alt="${esc(B().title)}"></div>`;
+      if (L.cover) return `<div class="cover enter"><img src="assets/cover.jpg" alt="${esc(B().title)}"></div>
+        <div class="cover-hint">點一下畫面或按空白鍵開始</div>`;
       if (allDone(S)) return `<div class="title-wrap ending enter">
           <div class="thanks">今日節目到此結束</div>
           <span class="subline">感謝各位熱情參與・${esc(B().title)}</span>
