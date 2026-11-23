@@ -483,6 +483,9 @@
       if (reveal) {
         const okList = Object.entries(res).filter(([, r]) => r.correct).sort((a, b) => a[1].ms - b[1].ms);
         foot = `<div class="okline">答對 <b>${okList.length}</b> 人${okList.length ? `　⚡ 最快：${okList.slice(0, 3).map(([w, r]) => `${esc(LG.whoName(S, w))}（${(r.ms / 1000).toFixed(1)} 秒）`).join('、')}` : ''}</div>`;
+        // 每題公布後顯示目前第一名（同分一起列）
+        const rk = LG.ranking(S, g), lead = rk.filter(r => r.rank === 1 && r.score > 0);
+        if (lead.length) foot += `<div class="leader enter">👑 目前第一名：<b>${lead.slice(0, 3).map(r => esc(LG.whoName(S, r.who))).join('、')}${lead.length > 3 ? ` 等 ${lead.length} 人` : ''}</b>（${lead[0].score} 分）</div>`;
       }
       return `${head(g, q)}<div class="quiz-q ${q.q.length > 60 ? 'xlong' : q.q.length > 34 ? 'long' : ''} enter">${esc(q.q)}</div>${opts}${foot}`;
     }
