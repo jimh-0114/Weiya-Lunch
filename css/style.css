@@ -713,3 +713,19 @@ body.is-preview .bottom button { pointer-events: none; }
 .tcell[data-flip] { cursor: pointer; }
 .tcell[data-flip]:hover { outline: 3px solid var(--gold, #f2b33d); outline-offset: 1px; }
 .screen main .drama-tv.small { height: 26vh; }
+/* 12-01 飯店投影布幕 11:10（接近正方形）：畫面比較方時字放大、填滿上下 */
+@media (max-aspect-ratio: 7/5) {
+  .screen { font-size: calc(clamp(13px, min(2.35vw, 2.6vh), 44px) * var(--scale)); }
+  /* 說明頁：左右並排，標題和 QR Code 縮小 */
+  .intro { grid-template-columns: 1fr auto; gap: 1.6em; }
+  .intro .sign .hero { font-size: 2.3em; }
+  .intro .sign .hero.long { font-size: 1.9em; }
+  .intro .rules li { font-size: 1em; }
+  .ticket-qr .qr { margin: .7em .8em .5em; }
+  .ticket-qr .qr img, .ticket-qr .qr canvas { width: 8em !important; height: 8em !important; }
+  .prompter { max-height: 54vh; }
+  .program { font-size: min(1.5em, 2.25vw); }
+  .quiz-q.long { font-size: 1.55em; }
+  .quiz-q.xlong { font-size: 1.3em; }
+  .timer-row { margin-top: .6em; }
+}
