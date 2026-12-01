@@ -636,7 +636,9 @@
       else if (e.key === 'Escape' && !document.fullscreenElement && innerHeight >= screen.height - 2) toast('這是瀏覽器的全螢幕（F11），請再按一次 F11 離開');
     });
 
-    const applyScale = () => { $('.screen').style.setProperty('--scale', getScale() / 100); };
+    // 比較矮的螢幕（1366×768、1280×720）底部按鈕列占比較大，內容縮一點避免壓到
+    const applyScale = () => { $('.screen').style.setProperty('--scale', getScale() / 100 * (innerHeight < 820 ? .92 : 1)); };
+    addEventListener('resize', applyScale);
     Store.subscribe(k => {
       if (k === 'brand') viewKey = '';
       // 改判後結果、排名要重畫（作答中、說明頁不重畫，避免 QR Code 閃）
