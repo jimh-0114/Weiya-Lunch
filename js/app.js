@@ -262,6 +262,7 @@
       const tools = [];
       if (g === 'song' && ['listen', 'question'].includes(ph)) tools.push(['replay', '🔁 重播', '重播音樂（R）']);
       if (g && ph === 'question' && !S[g].closedAt) tools.push(['close', '⏹ 停止作答', '時間還沒到就先停止作答']);
+      if (g && ['listen', 'question', 'reveal'].includes(ph)) tools.push(['redo', '↻ 重出這題', '這題重新出題（已收到的答案會清掉）']);
       if (g && ph !== 'intro') tools.push(['restart', '↺ 這關重來', '清除這一關的分數，從遊戲說明重新開始']);
       if (!g && !S.lobby.cover) tools.push(['resetAll', '↺ 全部重來', '清除全部分數與加入名單，回到封面（正式開始前用）']);
       tools.push(['full', '⛶ 全螢幕', '全螢幕（F）']);
@@ -273,6 +274,7 @@
           if (k === 'restart' && !confirm(`「${GAME[g].name}」這關重來？這一關的分數和作答會清除。`)) return;
           if (k === 'resetAll' && !confirm('全部重來？所有分數、作答、加入名單都會清除，回到封面。\n（正式開始前用）')) return;
           if (k === 'resetAll') { run('resetAll'); return; }
+          if (k === 'redo') { if (confirm(`重出第 ${S[g].qi + 1} 題？這題已收到的答案會清掉。`)) run('go', { n: S[g].qi }); return; }
           run(k);
         };
       });
