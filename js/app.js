@@ -1,8 +1,8 @@
 /* =========================================================
    尾牙午宴遊戲｜單一網址
-   電腦開啟         → 大螢幕（只有一顆「下一步」按鈕）
-   網址加 ?admin    → 工作人員後台（現場控制、題庫管理、設定）
-   手機開啟／?play  → 作答頁（金曲、八點檔每桌一支；知識王每人一支）
+   電腦開啟         → 大螢幕（台上筆電操作：右下「下一步」、左下工具鈕）
+   手機開啟／?play  → 作答頁（金曲、猜台詞每桌一支；知識王每人一支）
+   題目：Google 試算表「金曲猜歌」「猜台詞」「知識王」分頁（GAS 讀），沒有就用 data.js
    ========================================================= */
 (function () {
   'use strict';
@@ -10,7 +10,7 @@
   const app = $('#app');
   const params = new URLSearchParams(location.search);
   const isPhone = matchMedia('(pointer: coarse)').matches && innerWidth < 760;
-  const role = params.has('admin') ? 'admin' : (params.has('play') || isPhone) ? 'play' : 'show';
+  const role = (params.has('play') || isPhone) ? 'play' : 'show';
   const baseUrl = location.origin + location.pathname;
   const playerUrl = (D.playerUrl || baseUrl).replace(/\?.*$/, '') + '?play';
   const REMOTE = Store.mode !== 'local';
@@ -46,12 +46,12 @@
   async function boot() {
     if (REMOTE) {
       // 大螢幕、後台每 1 秒問一次；後台裡的預覽、手機約 2.5 秒（錯開）
-      Store.setPollMs(role === 'play' ? 2500 : params.has('preview') ? 2500 : 1000);
+      Store.setPollMs(role === 'play' ? 2500 : 1000);
       app.innerHTML = `<div class="pcenter boot"><div class="icon">⏳</div><div class="big caption">連線中…</div></div>`;
-      const keys = role === 'play' ? ['state', 'bank', 'brand'] : ['state', 'bank', 'brand', 'pin', 'scale'];
+      const keys = role === 'play' ? ['state', 'bank', 'brand'] : ['state', 'bank', 'brand', 'scale'];
       await Promise.race([Store.ready(keys), new Promise(r => setTimeout(r, 8000))]);
     }
-    ({ show: Show, admin: Admin, play: Player })[role]();
+    ({ show: Show, play: Player })[role]();
   }
 
   /* 大螢幕與後台：只訂閱目前需要的資料（現在這一題的作答、結果、加入名單） */
@@ -106,13 +106,13 @@
       case 'intro': return goTo(0);
       case 'part': return { a: 'go', n: st.next, label: '開始', full: `第 ${st.next + 1} 題` };
       case 'listen': return { a: 'answer', label: '開始作答', full: '開始作答（30 秒）' };
-      case 'question': return { a: 'reveal', label: '解答', full: '公布解答' };
+      case 'question': return { a: 'reveal', label: '公布解答', full: '公布解答' };
       case 'reveal':
         // 知識王題數多：只在每一部分最後一題、和全部結束時看排名
         if (g === 'quiz' && !last && !needPart(g, QS, st.qi + 1)) return goTo(st.qi + 1);
-        return { a: 'ranking', label: '排名', full: '看排名' };
-      case 'ranking': return last ? { a: 'final', label: '排名', full: '公布最終排名' } : goTo(st.qi + 1);
-      default: return { a: 'home', label: '闖關完成', full: '闖關完成，回節目單' };
+        return { a: 'ranking', label: '看排名', full: '看排名' };
+      case 'ranking': return last ? { a: 'final', label: '最終排名', full: '公布最終排名' } : goTo(st.qi + 1);
+      default: return { a: 'home', label: '回節目單', full: '闖關完成，回節目單' };
     }
   }
   const allDone = S => !!S.lobby.ended;
@@ -174,45 +174,13 @@
       case 'ranking': update(s => { s[g].phase = 'ranking'; }); break;
       case 'final': update(s => { s[g].phase = 'final'; }); break;
       case 'flip': { const s = getS(); LG.flipResult(s, g, s[g].qi, o.who); LG.saveRanking(s, g); break; }
+      case 'resetAll': LG.resetAll(getS().tableCount); break;
       case 'restart': {
         const s = getS();
         Store.del(`ans:${s.sid}:${g}`); Store.del(LG.resKey(s, g)); Store.del(LG.rankKey(s, g));
         update(x => { x[g] = { phase: 'intro', qi: -1, startedAt: 0, closedAt: 0, next: 0, replay: 0 }; });
         break;
       }
-      case 'simulate': simulate(); break;
-    }
-  }
-
-  const demoWho = {};
-  async function simulate() {
-    const s = getS(), g = s.mode;
-    if (!isGame(g) || s[g].phase !== 'question') return;
-    const q = LG.question(g, s[g].qi), now = LG.now();
-    const span = Math.max(500, Math.min(now, LG.deadline(s, g)) - s[g].startedAt);
-    const at = () => s[g].startedAt + Math.round(Math.random() * span);
-    if (g === 'quiz') {
-      const ids = Array.from({ length: 40 }, (_, i) => String(i + 1).padStart(2, '0'));
-      await Promise.all(ids.map(async n => {
-        const k = s.sid + ':' + n;
-        if (!demoWho[k]) demoWho[k] = await Store.join(s.sid, '測試' + n, 'demo' + n).catch(() => null);
-      }));
-      for (const n of ids) {
-        const pid = demoWho[s.sid + ':' + n];
-        if (!pid || Store.get(LG.ansKey(s, g, s[g].qi, pid)) || Math.random() < .1) continue;
-        const c = Math.random() < .6 ? q.answer : LETTERS[Math.floor(Math.random() * 4)];
-        Store.set(LG.ansKey(s, g, s[g].qi, pid), { c, at: at() });
-      }
-      return;
-    }
-    const right = LG.correctText(g, q);
-    const wrong = g === 'drama' ? ['不知道', Array.from(right).reverse().join(''), right.slice(0, -1) + '啦'] : ['不知道', '月亮代表我的心', '甜蜜蜜', '愛的初體驗'];
-    for (let t = 1; t <= s.tableCount; t++) {
-      const who = LG.tableWho(t);
-      if (Store.get(LG.ansKey(s, g, s[g].qi, who)) || Math.random() < .15) continue;
-      const text = Math.random() < .6 ? right : wrong[Math.floor(Math.random() * wrong.length)];
-      Store.set(LG.ansKey(s, g, s[g].qi, who), { text, at: at() });
-      Store.set(`join:${s.sid}:${who}`, now);
     }
   }
 
@@ -223,31 +191,12 @@
     setTimeout(() => t.remove(), 4000);
   }
 
-  const adminPin = () => String(Store.get('pin') || D.adminPin);
-  function askPin(onOk) {
-    if (sessionStorage.getItem('lg-admin') === '1') { onOk(); return; }
-    const back = document.createElement('div');
-    back.className = 'pin-back';
-    back.innerHTML = `<form class="pin-box"><h3>🔒 工作人員後台</h3>
-      <input type="password" inputmode="numeric" autocomplete="off" placeholder="密碼">
-      <div class="err"></div><div class="row" style="justify-content:center">
-      <button type="button" class="ghost" data-x>取消</button><button>進入</button></div></form>`;
-    document.body.appendChild(back);
-    const inp = back.querySelector('input');
-    inp.focus();
-    back.querySelector('[data-x]').onclick = () => back.remove();
-    back.querySelector('form').onsubmit = e => {
-      e.preventDefault();
-      if (inp.value === adminPin()) { sessionStorage.setItem('lg-admin', '1'); back.remove(); onOk(); }
-      else { back.querySelector('.err').textContent = '密碼錯誤'; inp.select(); }
-    };
-  }
-
   // 八點檔題目：把 ＿ 依序換成答案（解答時用）
   function fillPrompt(prompt, answer) {
     const a = Array.from(answer || '');
     let i = 0;
-    return Array.from(prompt || '').map(c => c === '＿' ? `<em>${esc(a[i++] || '＿')}</em>` : esc(c)).join('');
+    // 有答案：空格填紅字；沒答案：每個空格畫成一格，方便數字數
+    return Array.from(prompt || '').map(c => c !== '＿' ? esc(c) : a.length ? `<em>${esc(a[i++] || '＿')}</em>` : '<em class="bl"></em>').join('');
   }
   const blanksHTML = text => `<div class="blanks">${Array.from(text || '').map((c, i) => /\s/.test(c) ? '<span class="gap"></span>' : `<span style="--i:${i}"></span>`).join('')}</div>`;
 
@@ -262,7 +211,7 @@
         <div class="topbar"><span class="logo" id="logo"></span><span class="game" id="game"></span></div>
         <main id="stage"></main>
         <div class="bottom">
-          <span class="tools"><button class="tool" id="staff" title="工作人員後台">⚙</button><span id="toolsMore"></span></span>
+          <span class="tools" id="toolsMore"></span>
           <span id="homeWrap"></span>
           <div class="ticker"><span class="tag">時光快報</span><div class="ticker-view"><div class="track" id="track"></div></div></div>
           <span id="nextWrap"></span>
@@ -271,11 +220,16 @@
       <canvas id="confetti"></canvas>
       <audio id="clip" preload="auto"></audio>`;
     const stage = $('#stage'), clip = $('#clip');
-    const isPreview = params.has('preview');
-    if (isPreview) { clip.muted = true; document.body.classList.add('is-preview'); }
     let viewKey = '', wasOpen = false, clipKey = '', replayN = null, openedSeen = null, justFlipped = false;
 
     stage.addEventListener('click', e => {
+      // 解答畫面：點某一桌改判對／錯（系統判錯但其實對，例如同音字）
+      const fl = e.target.closest('[data-flip]');
+      if (fl && isGame(S.mode) && S[S.mode].phase === 'reveal') {
+        const t = fl.querySelector('.tn span').textContent, ok = fl.classList.contains('ok');
+        if (confirm(`${t}改判為「${ok ? '錯' : '對'}」？${S.mode === 'drama' && !ok ? '（給滿字數）' : ''}`)) run('flip', { who: fl.dataset.flip });
+        return;
+      }
       if (S.mode !== 'lobby') return;
       if (S.lobby.cover) { run('uncover'); return; }
       const start = e.target.closest('[data-start]');
@@ -286,28 +240,42 @@
       if (card) run('flipCard', { g: card.dataset.card });
     });
 
-    $('#staff').onclick = () => askPin(() => window.open(baseUrl + '?admin', 'lg-admin'));
     const toggleFull = () => {
       if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {});
     };
 
     function renderNext() {
       const st = S.mode === 'lobby' && S.lobby.zoom ? null : nextStep(S);
-      $('#nextWrap').innerHTML = st ? `<button class="primary" id="next">${esc(st.label)}</button>` : '';
+      $('#nextWrap').innerHTML = st ? `<button class="primary" id="next" title="空白鍵／→／簡報筆">${esc(st.label)} ▶</button>` : '';
       const b = $('#next');
       if (b) b.onclick = () => run(st.a, st);
       const onEnding = S.mode === 'lobby' && allDone(S);
       const showHome = S.mode !== 'lobby' || onEnding;
-      $('#homeWrap').innerHTML = showHome ? `<button class="home" id="home" title="回節目單（H）"><img src="assets/hanlin-h.png" alt="節目單"></button>` : '';
+      $('#homeWrap').innerHTML = showHome ? `<button class="tool txt" id="home" title="回節目單（H）">${onEnding ? '↩ 返回' : '🏠 節目單'}</button>` : '';
       $('.bottom').classList.toggle('has-home', showHome);
       $('.bottom').classList.toggle('no-ticker', !(S.mode === 'lobby' && !onEnding));
       $('.screen').classList.toggle('slim', S.mode !== 'lobby');
       const h = $('#home');
       if (h) h.onclick = () => run(onEnding ? 'unfinish' : 'home');
-      // 金曲聽歌／作答中：左下多一顆重播音樂
-      const canReplay = S.mode === 'song' && ['listen', 'question'].includes(S.song.phase);
-      $('#toolsMore').innerHTML = canReplay ? `<button class="tool" id="replay" title="重播音樂（R）">🔁</button>` : '';
-      const r = $('#replay'); if (r) r.onclick = () => run('replay');
+      // 左下工具：只放現在用得到的
+      const g = isGame(S.mode) ? S.mode : null, ph = g ? S[g].phase : '';
+      const tools = [];
+      if (g === 'song' && ['listen', 'question'].includes(ph)) tools.push(['replay', '🔁 重播', '重播音樂（R）']);
+      if (g && ph === 'question' && !S[g].closedAt) tools.push(['close', '⏹ 停止作答', '時間還沒到就先停止作答']);
+      if (g && ph !== 'intro') tools.push(['restart', '↺ 這關重來', '清除這一關的分數，從遊戲說明重新開始']);
+      if (!g && !S.lobby.cover) tools.push(['resetAll', '↺ 全部重來', '清除全部分數與加入名單，回到封面（正式開始前用）']);
+      tools.push(['full', '⛶ 全螢幕', '全螢幕（F）']);
+      $('#toolsMore').innerHTML = tools.map(([k, t, tip]) => `<button class="tool txt" data-tool="${k}" title="${tip}">${t}</button>`).join('');
+      $('#toolsMore').querySelectorAll('[data-tool]').forEach(b => {
+        b.onclick = () => {
+          const k = b.dataset.tool;
+          if (k === 'full') { toggleFull(); return; }
+          if (k === 'restart' && !confirm(`「${GAME[g].name}」這關重來？這一關的分數和作答會清除。`)) return;
+          if (k === 'resetAll' && !confirm('全部重來？所有分數、作答、加入名單都會清除，回到封面。\n（正式開始前用）')) return;
+          if (k === 'resetAll') { run('resetAll'); return; }
+          run(k);
+        };
+      });
     }
 
     /* ---------- 各畫面 ---------- */
@@ -383,7 +351,7 @@
       for (let t = 1; t <= S.tableCount; t++) {
         const r = res[LG.tableWho(t)];
         const cls = !r ? 'none' : r.correct ? 'ok' : r.points > 0 ? 'part' : 'ng';
-        cells += `<div class="tcell ${cls}" style="--i:${t}">
+        cells += `<div class="tcell ${cls}" style="--i:${t}" ${r ? `data-flip="${LG.tableWho(t)}" title="點一下改判"` : ''}>
           <div class="tn"><span>${t} 桌</span><span>${r ? (r.points > 0 ? unitFn(r) : '✘') : '—'}</span></div>
           <div class="tx">${r ? esc(r.text) : '未作答'}</div></div>`;
       }
@@ -450,13 +418,14 @@
       const g = 'drama', st = S.drama, q = LG.question(g, st.qi);
       if (st.phase === 'intro' || !q) return viewIntro(g);
       if (st.phase === 'ranking' || st.phase === 'final') return viewRanking(g);
-      const tv = small => `<div class="tv drama-tv ${small ? 'small' : ''} enter"><div class="tv-screen"><img id="di" alt="">
+      const tv = small => `<div class="tv drama-tv ${small || ''} enter"><div class="tv-screen"><img id="di" alt="">
           <div class="placeholder" data-ph hidden><b>第 ${st.qi + 1} 題</b><span class="ph-note">找不到圖片（請到後台題庫管理上傳）</span></div></div></div>`;
-      if (st.phase === 'question') return `${head(g, q)}${tv()}
+      if (st.phase === 'question') return `${head(g, q)}${tv('ask')}
+        <div class="drama-answer on"><div class="da"><span class="a">${fillPrompt(q.prompt, '')}</span></div></div>
         <div class="drama-hint">只打空格裡的 <b>${LG.charLen(q.answer)}</b> 個字</div>${timerHTML(g)}`;
       const res = Store.children(LG.resKey(S, g, st.qi));
       const okN = Object.values(res).filter(r => r.correct).length;
-      return `${head(g, q)}${tv(true)}
+      return `${head(g, q)}${tv('small')}
         <div class="drama-answer on"><div class="da"><span class="a">${fillPrompt(q.prompt, q.answer)}</span></div></div>
         <div class="okline">全對 <b>${okN}</b> 桌</div>${tableGrid(g, res, r => r.points + ' 字')}`;
     }
@@ -577,7 +546,7 @@
       clip.onended = () => {
         setVinyl(false);
         // 猜歌詞：歌曲播完自動開始 30 秒作答（後台預覽不動作）
-        if (lyric && !isPreview) { const s = getS(); if (s.mode === 'song' && s.song.phase === 'listen' && `${s.song.qi}:${s.song.startedAt}` === myKey) run('answer'); }
+        if (lyric) { const s = getS(); if (s.mode === 'song' && s.song.phase === 'listen' && `${s.song.qi}:${s.song.startedAt}` === myKey) run('answer'); }
       };
       clip.onerror = () => toast('音檔無法播放');
       const go = () => { clip.currentTime = start; clip.play().catch(() => toast('請先點一下畫面，瀏覽器才允許播放聲音')); };
@@ -660,7 +629,7 @@
         e.preventDefault();
         const b = $('#next') || $('[data-start]'); if (b) b.click();
       } else if ((e.key === 'h' || e.key === 'H') && $('#home')) $('#home').click();
-      else if ((e.key === 'r' || e.key === 'R') && $('#replay')) $('#replay').click();
+      else if ((e.key === 'r' || e.key === 'R') && $('[data-tool="replay"]')) $('[data-tool="replay"]').click();
       else if (e.key === 'f' || e.key === 'F') toggleFull();
       else if (e.key === 'Escape' && !document.fullscreenElement && innerHeight >= screen.height - 2) toast('這是瀏覽器的全螢幕（F11），請再按一次 F11 離開');
     });
@@ -675,434 +644,6 @@
     });
     setInterval(patch, 250);
     applyScale();
-    render();
-  }
-
-  /* =======================================================
-     工作人員後台
-     ======================================================= */
-  function Admin() {
-    document.title = '工作人員後台｜' + B().title;
-    if (sessionStorage.getItem('lg-admin') !== '1') { app.innerHTML = ''; askPin(() => Admin()); return; }
-    let tab = 'live', edTab = 'song', ed = null, saveTimer = 0;
-    document.documentElement.style.fontSize = '18px';
-    app.innerHTML = `<div class="admin">
-      <header><h1>${logoBlocks(B().title)}<span>工作人員後台</span></h1>
-        <div class="row"><span class="conn" id="conn"></span><span class="save-state" id="saved"></span>
-          <button class="ghost small" id="openShow">回到大螢幕</button>
-          <button class="ghost small" id="openPlay">開啟手機作答頁（測試）</button></div></header>
-      <div class="atabs" id="atabs"></div>
-      <div class="live-top" id="liveTop">
-        <div class="pv-box"><div class="pv-label">大螢幕即時預覽</div><div class="pv" id="pv"><iframe src="${baseUrl}?preview" tabindex="-1" title="大螢幕預覽"></iframe></div></div>
-        <div class="live-now" id="liveNow"></div>
-      </div>
-      <div id="body"></div></div>`;
-    const fitPreview = () => { const pv = $('#pv'); if (pv.offsetWidth) pv.style.setProperty('--pv-scale', pv.offsetWidth / 1600); };
-    addEventListener('resize', fitPreview);
-    $('#openShow').onclick = () => { window.close(); setTimeout(() => { if (!window.closed) location.href = baseUrl; }, 300); };
-    $('#openPlay').onclick = () => window.open(playerUrl, '_blank');
-    const body = $('#body');
-    const showConn = () => {
-      $('#conn').innerHTML = !REMOTE ? '<span class="muted">示範模式（只限這台電腦）</span>'
-        : Store.online() ? '<span class="ok-t">● 已連線</span>' : '<span class="ng-t">● 連線中斷</span>';
-    };
-
-    const HELP = {
-      live: `<ol>
-        <li><b>大螢幕即時預覽</b>：左上角顯示觀眾現在看到的畫面。</li>
-        <li><b>▶ 下一步大按鈕</b>：和大螢幕右下的金色按鈕（空白鍵）一樣，一步一步往下走。</li>
-        <li><b>三關</b>：「翻開」讓大螢幕的問號卡片翻牌；「進入」直接開始那一關；「蓋回」把卡片蓋回問號。</li>
-        <li><b>遊戲中</b>：下方會出現該關的題目、答案、即時作答，可以跳題、改判。</li>
-        <li><b>猜歌詞</b>：先聽歌，歌播完自動開始 30 秒作答；也可以按「開始作答」提早開始。</li></ol>`,
-      bank: `<ol><li>選上方的遊戲，逐題修改，<b>自動儲存</b>。</li>
-        <li>金曲猜歌詞：按「⏱ 對歌詞時間」，跟著音樂每唱到一句按一下，提詞機就會跟著歌詞走。</li>
-        <li>上傳的檔案只存在這台電腦的瀏覽器裡，大螢幕要用同一台電腦。</li></ol>`,
-      settings: `<ol><li>字級、節目名稱、跑馬燈修改後大螢幕會立即更新。</li><li>「全部重設」會清除分數與作答，題庫不受影響。</li></ol>`
-    };
-    let helpOpen = false;
-    function renderTabs() {
-      $('#atabs').innerHTML = [['live', '🎬 現場控制'], ['bank', '📝 題庫管理'], ['settings', '⚙ 設定']]
-        .map(([k, n]) => `<button class="${tab === k ? 'on' : ''}" data-tab="${k}">${n}</button>`).join('') +
-        `<button class="help-btn ${helpOpen ? 'on' : ''}" data-help title="操作說明">？</button>
-         <div class="help-pop" ${helpOpen ? '' : 'hidden'}><b>操作說明</b>${HELP[tab]}</div>`;
-    }
-    $('#atabs').addEventListener('click', e => {
-      if (e.target.closest('[data-help]')) { helpOpen = !helpOpen; renderTabs(); return; }
-      const b = e.target.closest('[data-tab]');
-      if (!b) return;
-      tab = b.dataset.tab; ed = null; render();
-    });
-    function flashSaved(msg) {
-      const el = $('#saved'); el.textContent = msg || '✔ 已儲存';
-      clearTimeout(el._t); el._t = setTimeout(() => { el.textContent = ''; }, 2000);
-    }
-
-    /* ---------- 現場控制 ---------- */
-    function liveNowHTML() {
-      const S = getS(), st0 = nextStep(S);
-      const st = st0 && st0.a !== 'uncover' ? st0 : null;
-      const where = S.mode === 'lobby' ? (S.lobby.cover ? '封面' : allDone(S) ? '結尾畫面' : '節目單') : MODE_NAME[S.mode];
-      const g = S.mode;
-      return `<div class="panel now-panel">
-        <div class="now-label">大螢幕現在</div>
-        <div class="now-where">${esc(where)}</div>
-        <div class="now-step">${S.mode === 'lobby' ? '' : esc(statusText(S))}
-          ${isGame(g) && S[g].phase === 'question' ? `　剩 <b class="ok-t" data-remain></b> 秒` : ''}</div>
-        ${st ? `<button class="next-big" data-run="${st.a}" data-o='${esc(JSON.stringify(st))}'>▶ ${esc(st.full || st.label)}</button>`
-          : `<p class="muted now-hint">${S.mode === 'lobby' && !allDone(S) ? '請在下方選擇要進行的關卡' : ''}</p>`}
-        <div class="now-sub">
-          <button class="ghost" data-run="${allDone(S) ? 'unfinish' : 'home'}" ${S.mode === 'lobby' && !S.lobby.cover && !allDone(S) ? 'disabled' : ''}>回節目單</button>
-          <button class="ghost" data-run="showCover" ${S.mode === 'lobby' && S.lobby.cover ? 'disabled' : ''}>顯示封面</button>
-        </div></div>`;
-    }
-
-    function roundsHTML(S) {
-      const L = S.lobby;
-      return `<div class="panel"><div class="rounds-head"><h2>三關</h2>
-          <button class="ghost small" data-run="coverAll" data-confirm="三關全部蓋回問號？（已玩紀錄也會清除）">全部蓋回</button></div>
-        <div class="rounds" style="grid-template-columns:repeat(${GAMES.length}, 1fr)">${GAMES.map((g, i) => {
-          const open = L.opened.includes(g.key), played = L.played.includes(g.key), now = S.mode === g.key;
-          const state = now ? ['進行中', 'st-now'] : played ? ['已完成', 'st-done'] : open ? ['已翻開', 'st-open'] : ['未翻開', 'st-closed'];
-          let btns = '';
-          if (!open) btns = `<button data-run="flipCard" data-o='{"g":"${g.key}"}'>翻開</button>`;
-          else if (now) btns = `<button disabled>進行中</button>`;
-          else btns = `<button data-run="game" data-o='{"g":"${g.key}"}'>${played ? '再進入' : '進入'}</button>`;
-          if (open) btns += `<button class="ghost small" data-run="coverCard" data-o='{"g":"${g.key}"}'>蓋回</button>`;
-          return `<div class="round ${state[1]}" style="--c:${g.c}">
-            <div class="r-top"><span class="r-no">第 ${i + 1} 關</span><span class="r-st">${state[0]}</span></div>
-            <div class="r-ic">${g.icon}</div><div class="r-nm">${esc(g.name)}</div>
-            <div class="r-btns">${btns}</div></div>`;
-        }).join('')}</div></div>`;
-    }
-
-    function liveHTML() {
-      const S = getS();
-      return roundsHTML(S) + (isGame(S.mode) ? `<div class="game-area">${gameHTML(S, S.mode)}</div>` : '');
-    }
-
-    const qLabel = (g, q, i) => g === 'song' ? `${q.type === 'name' ? '猜歌名' : '猜歌詞'}｜${q.title}`
-      : g === 'drama' ? `${q.prompt}（${q.answer}）` : q.q;
-    function qBox(g, q) {
-      if (g === 'song') return q.type === 'name'
-        ? `🎵 ${esc(q.artist || '')}<div>答案：<span class="ans">${esc(q.title)}</span></div>`
-        : `📝 《${esc(q.title)}》${esc(q.artist || '')}｜${(q.times || []).length ? '✔ 已對歌詞時間' : '<span class="ng-t">尚未對歌詞時間（提詞機會一次顯示全部歌詞）</span>'}
-           <div>答案：<span class="ans">${esc(q.answers[0])}</span></div>`;
-      if (g === 'drama') return `🖼️ ${esc(q.prompt)}<div>答案：<span class="ans">${esc(q.answer)}</span>（${LG.charLen(q.answer)} 字）</div>`;
-      return `💡 ${esc(q.q)}<div>答案：<span class="ans">${q.answer}　${esc(q.opts[LETTERS.indexOf(q.answer)] || '')}</span></div>`;
-    }
-
-    function gameHTML(S, g) {
-      const st = S[g], QS = LG.questions(g), q = LG.question(g, st.qi), per = LG.PER_PERSON[g];
-      let html = `<div class="panel"><h2>${GAME[g].icon} ${esc(GAME[g].name)}</h2>`;
-      if (q && !['intro', 'part'].includes(st.phase)) html += `<div class="qbox">${qBox(g, q)}</div>`;
-      html += `<div class="row">
-        ${g === 'song' && ['listen', 'question'].includes(st.phase) ? `<button class="ghost small" data-run="replay">🔁 重播音樂</button>` : ''}
-        ${st.phase === 'listen' ? `<button class="small" data-run="answer">⏩ 開始作答</button>` : ''}
-        ${st.phase === 'question' ? `<button class="ghost small" data-run="close" ${st.closedAt ? 'disabled' : ''}>⏹ 提前結束作答</button>
-          <button class="ghost small" data-run="simulate">🧪 模擬作答（測試用）</button>` : ''}
-        <select id="jump">${QS.map((x, i) => `<option value="${i}" ${i === st.qi ? 'selected' : ''}>第 ${i + 1} 題｜${esc(qLabel(g, x, i).slice(0, 40))}</option>`).join('')}</select>
-        <button class="ghost small" data-jump>出這題</button>
-        <button class="ghost small" data-run="intro">回遊戲說明</button>
-        <button class="ghost small" data-run="restart" data-confirm="清除這一關所有分數與作答，從頭開始？">分數清除重來</button></div>`;
-      if (st.phase === 'intro' || st.phase === 'part' || !q) {
-        if (per) {
-          const ps = Object.values(Store.children(`players:${S.sid}`));
-          html += `<h3>已加入 ${ps.length} 人</h3><div class="joined names">${ps.map(p => `<span class="on">${esc(p.name)}</span>`).join('')}</div>`;
-        } else {
-          const joined = Store.children(`join:${S.sid}`);
-          let cells = '';
-          for (let t = 1; t <= S.tableCount; t++) cells += `<span class="${joined[LG.tableWho(t)] ? 'on' : ''}">${t}</span>`;
-          html += `<h3>已加入 ${Object.keys(joined).length} / ${S.tableCount} 桌</h3><div class="joined">${cells}</div>`;
-        }
-      } else if (st.phase === 'question' || st.phase === 'listen') {
-        const list = Object.entries(LG.answersOf(S, g, st.qi)).map(([who, a]) => ({ who, ...a })).sort((a, b) => a.at - b.at);
-        const judge = a => g === 'song' ? LG.judgeSong(q, a.text) : g === 'drama' ? `${LG.dramaChars(q, a.text).chars} 字` : a.c === q.answer;
-        const mark = v => v === true ? '<span class="ok-t">✔</span>' : v === false ? '<span class="ng-t">✘</span>' : esc(v);
-        html += `<h3>即時作答（${list.length}${per ? ` / ${LG.joinedCount(S, g)} 人` : ` / ${S.tableCount} 桌`}）</h3>
-          <div class="ans-scroll"><table class="anslist"><tr><th>${per ? '姓名' : '桌'}</th><th>答案</th><th>系統判定</th><th class="num">秒</th></tr>
-          ${list.map(a => `<tr><td>${esc(LG.whoName(S, a.who))}</td><td>${esc(a.text != null ? a.text : a.c)}</td><td>${mark(judge(a))}</td>
-          <td class="num">${((a.at - st.startedAt) / 1000).toFixed(1)}</td></tr>`).join('')}</table></div>`;
-      } else {
-        const rows = Object.entries(Store.children(LG.resKey(S, g, st.qi))).sort((a, b) => a[1].ms - b[1].ms);
-        html += `<h3>本題結果（全對 ${rows.filter(r => r[1].correct).length} / 作答 ${rows.length}）</h3>
-          <div class="ans-scroll"><table class="anslist"><tr><th>${per ? '姓名' : '桌'}</th><th>答案</th><th>判定</th><th class="num">得分</th><th></th></tr>
-          ${rows.map(([who, r]) => `<tr><td>${esc(LG.whoName(S, who))}</td><td>${esc(r.text)}</td>
-            <td>${r.correct ? '<span class="ok-t">✔</span>' : r.points > 0 ? '<span class="ok-t">△</span>' : '<span class="ng-t">✘</span>'}${r.override !== undefined ? ' <span class="muted">(改判)</span>' : ''}${r.late ? ' <span class="muted">(逾時)</span>' : ''}</td>
-            <td class="num">${r.points}${g === 'drama' ? ' 字' : ''}</td><td><button class="ghost small" data-run="flip" data-o='${esc(JSON.stringify({ who }))}'>${r.correct ? '改判錯' : '改判對'}</button></td></tr>`).join('')}</table></div>
-          <p class="note">系統判錯但其實對（同音字、簡體字等），按「改判對」，排名會立即更新。${g === 'drama' ? '八點檔改判對＝給滿字數。' : ''}</p>`;
-      }
-      return html + '</div>';
-    }
-
-    /* ---------- 題庫管理 ---------- */
-    const tools = (list, i, n) => `<div class="ed-tools">
-      <button class="ghost small" data-ed="up" data-list="${list}" data-i="${i}" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
-      <button class="ghost small" data-ed="down" data-list="${list}" data-i="${i}" ${i === n - 1 ? 'disabled' : ''} title="下移">↓</button>
-      <button class="ghost small" data-ed="del" data-list="${list}" data-i="${i}" title="刪除">🗑</button></div>`;
-    const field = (label, path, val, opt = {}) => `<label class="field ${opt.wide ? 'wide' : ''}">${label}
-      <input data-p="${path}" value="${esc(val == null ? '' : val)}" ${opt.ph ? `placeholder="${esc(opt.ph)}"` : ''} ${opt.num ? 'data-num inputmode="numeric"' : ''}></label>`;
-    const fileField = (label, path, accept, src, preview) => `<div class="field wide">${label}
-      <div class="file-row"><span class="fname" data-fname="${esc(src || '')}">${src ? '讀取中…' : '尚未上傳'}</span>
-        <label class="ghost small" style="padding:.35em .8em;border:1px solid var(--panel-line);border-radius:9px">📁 ${src ? '更換檔案' : '上傳檔案'}
-          <input type="file" accept="${accept}" data-file="${path}"></label>
-        ${preview ? `<button class="ghost small" data-preview="${preview}">▶ 試聽</button>` : ''}</div></div>`;
-    const TEMPLATES = {
-      'song.questions': () => ({ type: 'name', title: '', artist: '', src: '', answers: [''], lines: [], times: [] }),
-      'drama.items': () => ({ src: '', prompt: '', answer: '' }),
-      'quiz.parts': () => ({ name: '新大題', items: [] })
-    };
-    const tmplFor = list => TEMPLATES[list] ? TEMPLATES[list]() : { q: '', opts: ['', '', '', ''], answer: 'A' };
-
-    function bankHTML() {
-      if (!ed) ed = JSON.parse(JSON.stringify(LG.bank()));
-      const sub = `<div class="ed-tabs">${GAMES.map(g => `<button class="ghost ${edTab === g.key ? 'on' : ''}" data-edtab="${g.key}">${g.icon} ${esc(g.name)}</button>`).join('')}</div>`;
-      let html = `<div class="row" style="margin-bottom:10px">${field('每題作答秒數', edTab + '.timeLimit', ed[edTab].timeLimit, { num: true })}</div>`;
-      if (edTab === 'song') {
-        const qs = ed.song.questions;
-        html += `<div class="ed-list">${qs.map((q, i) => {
-          const p = `song.questions.${i}`;
-          return `<div class="ed-item"><div class="ed-top"><span class="ed-no">${i + 1}</span>
-              <select data-p="${p}.type" data-rerender><option value="name" ${q.type === 'name' ? 'selected' : ''}>🎵 猜歌名</option>
-                <option value="lyric" ${q.type === 'lyric' ? 'selected' : ''}>📝 猜歌詞</option></select>
-              ${tools('song.questions', i, qs.length)}</div>
-            <div class="ed-grid">${field('歌名', p + '.title', q.title)}${field('歌手', p + '.artist', q.artist)}
-              ${fileField('音檔（mp3）', p + '.src', 'audio/*', q.src, p)}
-              ${q.type === 'name'
-                ? field('片段開始（分:秒，空白＝從頭）', p + '.start', q.start, { ph: '0:00' }) + field('片段結束（空白＝播到完）', p + '.end', q.end, { ph: '' })
-                : `<label class="field wide">提詞機歌詞（一行一句；句尾加 * ＝快要猜了）<textarea data-lines="${p}" rows="${Math.max(4, (q.lines || []).length)}">${esc((q.lines || []).join('\n'))}</textarea></label>
-                   <div class="field wide">歌詞時間<div class="file-row"><span class="fname">${(q.times || []).length ? `✔ 已對 ${q.times.length} 句` : '尚未對時間（一次顯示全部歌詞）'}</span>
-                     <button class="ghost small" data-timing="${p}">⏱ 對歌詞時間</button></div></div>
-                   <label class="field wide">正確答案（要猜的下一句）<input data-ans0="${p}" value="${esc(q.answers[0] || '')}"></label>`}
-              <label class="field wide">其他也算對的寫法（用 ／ 分隔，可空白）<input data-extra="${p}" value="${esc(q.answers.slice(1).join('／'))}"></label></div></div>`;
-        }).join('')}<button class="add-btn" data-ed="add" data-list="song.questions">＋ 新增題目</button></div>`;
-      }
-      if (edTab === 'drama') {
-        const its = ed.drama.items;
-        html += `<div class="ed-list">${its.map((it, i) => {
-          const p = `drama.items.${i}`;
-          return `<div class="ed-item"><div class="ed-top"><span class="ed-no">${i + 1}</span>${tools('drama.items', i, its.length)}</div><div class="ed-grid">
-            ${field('題目（＿ 是要猜的字）', p + '.prompt', it.prompt, { wide: true })}
-            ${field('答案（只放空格裡的字）', p + '.answer', it.answer)}
-            ${fileField('圖片（jpg / png）', p + '.src', 'image/*', it.src)}</div></div>`;
-        }).join('')}<button class="add-btn" data-ed="add" data-list="drama.items">＋ 新增題目</button></div>`;
-      }
-      if (edTab === 'quiz') {
-        html += ed.quiz.parts.map((pt, pi) => {
-          const p = `quiz.parts.${pi}`;
-          return `<div class="bank-head"><input data-p="${p}.name" value="${esc(pt.name)}" style="max-width:420px">${tools('quiz.parts', pi, ed.quiz.parts.length)}</div>
-            <div class="ed-list">${pt.items.map((q, ii) => {
-              const ip = `${p}.items.${ii}`;
-              return `<div class="ed-item"><div class="ed-top"><span class="ed-no">${ii + 1}</span>
-                <label class="field" style="flex-direction:row;align-items:center;gap:6px">答案<select data-p="${ip}.answer">${LETTERS.map(L => `<option ${q.answer === L ? 'selected' : ''}>${L}</option>`).join('')}</select></label>
-                ${tools(p + '.items', ii, pt.items.length)}</div><div class="ed-grid">
-                ${field('題目', ip + '.q', q.q, { wide: true })}
-                ${LETTERS.map((L, k) => field('選項 ' + L, `${ip}.opts.${k}`, q.opts[k])).join('')}</div></div>`;
-            }).join('')}<button class="add-btn" data-ed="add" data-list="${p}.items">＋ 新增題目到「${esc(pt.name)}」</button></div>`;
-        }).join('') + `<button class="add-btn" style="margin-top:14px" data-ed="add" data-list="quiz.parts">＋ 新增大題</button>`;
-      }
-      return `<div class="panel">${sub}<p class="note" style="margin:0 0 12px">修改會自動儲存，大螢幕與手機會立即使用新題目。上傳的檔案只存在這台電腦的瀏覽器裡。</p>${html}</div>`;
-    }
-
-    function saveEd(now) {
-      clearTimeout(saveTimer);
-      const go = () => { LG.saveBank(JSON.parse(JSON.stringify(ed))); flashSaved(); };
-      if (now) go(); else saveTimer = setTimeout(go, 400);
-    }
-    function fillFileNames() {
-      body.querySelectorAll('[data-fname]').forEach(el => {
-        const src = el.dataset.fname;
-        if (!src) return;
-        if (src.startsWith('idb:')) { LG.Media.name(src).then(n => { el.textContent = '✔ ' + (n || src); }); return; }
-        el.textContent = '資料夾檔案：' + src;
-      });
-    }
-    let previewAudio = null;
-    async function preview(path) {
-      const q = LG.getPath(ed, path);
-      const url = await LG.Media.url(q.src);
-      if (!url) return;
-      if (previewAudio) previewAudio.pause();
-      const a = previewAudio = new Audio(url);
-      const s = LG.toSec(q.start) || 0, e = LG.toSec(q.end);
-      a.addEventListener('loadedmetadata', () => { a.currentTime = s; a.play(); }, { once: true });
-      a.ontimeupdate = () => { if (e != null && e > s && a.currentTime >= e) a.pause(); };
-    }
-
-    /* 對歌詞時間：播放音檔，每唱到一句按一下（或空白鍵） */
-    async function timingTool(path) {
-      const q = LG.getPath(ed, path), lines = q.lines || [];
-      if (!lines.length) { alert('請先填提詞機歌詞'); return; }
-      const url = await LG.Media.url(q.src);
-      if (!url) { alert('找不到音檔'); return; }
-      const times = [];
-      const back = document.createElement('div');
-      back.className = 'pin-back';
-      back.innerHTML = `<div class="pin-box timing"><h3>⏱ 對歌詞時間｜${esc(q.title)}</h3>
-        <p class="note">按「開始」播放，每唱到下一句的第一個字就按「這句開始」（或空白鍵）。全部按完後按「儲存」。</p>
-        <audio controls src="${esc(url)}"></audio>
-        <ol class="tm-lines">${lines.map((l, i) => `<li data-tl="${i}"><span>${esc(LG.lineText(l))}</span><b></b></li>`).join('')}</ol>
-        <div class="row" style="justify-content:center">
-          <button class="ghost" data-x>取消</button><button class="ghost" data-again>重來</button>
-          <button data-mark>這句開始（空白鍵）</button><button class="ok" data-save>儲存</button></div></div>`;
-      document.body.appendChild(back);
-      const au = back.querySelector('audio');
-      const paint = () => back.querySelectorAll('[data-tl]').forEach((li, i) => {
-        li.classList.toggle('done', i < times.length); li.classList.toggle('next', i === times.length);
-        li.querySelector('b').textContent = times[i] != null ? times[i].toFixed(1) + ' 秒' : '';
-      });
-      const mark = () => { if (times.length < lines.length) { if (au.paused) au.play(); times.push(+au.currentTime.toFixed(2)); paint(); } };
-      const key = e => { if (e.key === ' ') { e.preventDefault(); mark(); } };
-      const close = () => { au.pause(); back.remove(); removeEventListener('keydown', key, true); };
-      addEventListener('keydown', key, true);
-      back.querySelector('[data-mark]').onclick = mark;
-      back.querySelector('[data-again]').onclick = () => { times.length = 0; au.currentTime = 0; au.play(); paint(); };
-      back.querySelector('[data-x]').onclick = close;
-      back.querySelector('[data-save]').onclick = () => {
-        if (times.length && times.length < lines.length && !confirm(`只對了 ${times.length} / ${lines.length} 句，還是要儲存嗎？`)) return;
-        q.times = times.slice(); saveEd(true); close(); render();
-      };
-      paint();
-    }
-
-    /* ---------- 設定 ---------- */
-    function settingsHTML() {
-      const S = getS(), sc = getScale();
-      return `<div class="cols"><div class="panel"><h2>大螢幕字級調整</h2>
-          <div class="font-ctl"><span class="tt">T<small>T</small></span>
-            <button class="ghost" data-scale="-1" ${sc <= SCALE_MIN ? 'disabled' : ''}>A−</button>
-            <span class="pct">${sc}%</span>
-            <button class="ghost" data-scale="1" ${sc >= SCALE_MAX ? 'disabled' : ''}>A+</button>
-            <button class="ghost small" data-scale="0" ${sc === (D.defaultScale || 100) ? 'disabled' : ''}>恢復預設 ${D.defaultScale || 100}%</button></div>
-          <p class="note">放大或縮小大螢幕上的標題、題目和卡片（${SCALE_MIN}%～${SCALE_MAX}%）。</p>
-          <h2 style="margin-top:1.2rem">節目名稱</h2>
-          <label class="field">主標題<input data-brand="title" value="${esc(B().title)}"></label>
-          <label class="field" style="margin-top:8px">小標<input data-brand="subtitle" value="${esc(B().subtitle)}"></label>
-          <label class="field" style="margin-top:8px">底部跑馬燈（一行一句）<textarea data-brand="ticker" rows="7">${esc(B().ticker.join('\n'))}</textarea></label>
-          <h2 style="margin-top:1.2rem">現場設定</h2>
-          <label class="field" style="max-width:220px">參賽桌數<input id="tables" type="number" min="2" max="60" value="${S.tableCount}"></label>
-          <h3>連線方式</h3><p>${REMOTE ? 'Google Apps Script（手機、大螢幕、後台跨裝置連動）' : '示範模式：只有這台電腦的分頁會連動，手機連不進來。要正式使用請在 js/server-config.js 填 GAS 網址。'}</p>
-          <h3>手機作答網址</h3><p style="word-break:break-all">${esc(playerUrl)}</p>
-          <p class="note">各關說明頁的 QR Code 就是這個網址。</p></div>
-        <div class="panel"><h2>重設</h2>
-          <div class="row"><button class="red" data-reset="all">全部重設（分數、作答、加入名單、揭曉進度）</button></div>
-          <p class="note">題庫不會被清除。正式開始前按一次，清掉排練的資料。</p>
-          <div class="row" style="margin-top:1rem"><button class="ghost" data-reset="bank">還原預設題庫</button></div>
-          <p class="note">把題庫換回 data.js 裡的預設題目，後台改過的題目、上傳的檔案設定、歌詞時間都會清掉。</p>
-          <h3>後台密碼</h3>
-          <div class="pin-form">
-            <label class="field">目前密碼<input type="password" id="pinOld" autocomplete="off" inputmode="numeric"></label>
-            <label class="field">新密碼<input type="password" id="pinNew" autocomplete="off" inputmode="numeric"></label>
-            <label class="field">再輸入一次新密碼<input type="password" id="pinNew2" autocomplete="off" inputmode="numeric"></label>
-            <button class="small" data-pin>變更密碼</button><span class="pin-msg" id="pinMsg"></span></div>
-          <p class="note">忘記密碼時，可在 js/data.js 的 adminPin 看到原本的預設密碼，並按「還原預設密碼」。</p>
-          <button class="ghost small" data-pin-reset ${Store.get('pin') ? '' : 'disabled'}>還原預設密碼</button></div></div>`;
-    }
-
-    function render() {
-      syncWatch(getS());
-      renderTabs(); showConn();
-      $('#liveTop').hidden = tab !== 'live';
-      if (tab === 'live') { $('#liveNow').innerHTML = liveNowHTML(); fitPreview(); }
-      const sc = body.querySelector('.ans-scroll'), top = sc ? sc.scrollTop : 0;
-      body.innerHTML = tab === 'live' ? liveHTML() : tab === 'bank' ? bankHTML() : settingsHTML();
-      const sc2 = body.querySelector('.ans-scroll'); if (sc2) sc2.scrollTop = top;
-      if (tab === 'bank') fillFileNames();
-      tick();
-    }
-    $('#liveNow').addEventListener('click', e => {
-      const b = e.target.closest('button');
-      if (b && !b.disabled && b.dataset.run) run(b.dataset.run, b.dataset.o ? JSON.parse(b.dataset.o) : {});
-    });
-    function tick() {
-      const el = $('[data-remain]'), S = getS();
-      if (el && isGame(S.mode)) { const pre = LG.preMs(S, S.mode); el.textContent = pre > 0 ? `（倒數 ${Math.ceil(pre / 1000)}）` : Math.ceil(LG.remainingMs(S, S.mode) / 1000); }
-    }
-
-    body.addEventListener('click', async e => {
-      const b = e.target.closest('button');
-      if (!b || b.disabled) return;
-      if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
-      if (b.dataset.run) { run(b.dataset.run, b.dataset.o ? JSON.parse(b.dataset.o) : {}); return; }
-      if (b.dataset.jump !== undefined) { run('go', { n: +$('#jump').value }); return; }
-      if (b.dataset.edtab) { edTab = b.dataset.edtab; render(); return; }
-      if (b.dataset.preview) { preview(b.dataset.preview); return; }
-      if (b.dataset.timing) { timingTool(b.dataset.timing); return; }
-      if (b.dataset.scale !== undefined) {
-        const d = +b.dataset.scale, cur = getScale();
-        const next = d === 0 ? (D.defaultScale || 100) : Math.min(SCALE_MAX, Math.max(SCALE_MIN, cur + d * SCALE_STEP));
-        Store.set('scale', next); flashSaved(`✔ 字級 ${next}%`); render(); return;
-      }
-      if (b.dataset.pin !== undefined) {
-        const o = $('#pinOld').value, n = $('#pinNew').value.trim(), n2 = $('#pinNew2').value.trim(), msg = $('#pinMsg');
-        if (o !== adminPin()) { msg.textContent = '目前密碼不正確'; msg.className = 'pin-msg ng-t'; return; }
-        if (n.length < 4) { msg.textContent = '新密碼至少 4 碼'; msg.className = 'pin-msg ng-t'; return; }
-        if (n !== n2) { msg.textContent = '兩次輸入的新密碼不一樣'; msg.className = 'pin-msg ng-t'; return; }
-        Store.set('pin', n); flashSaved('✔ 密碼已變更'); render(); return;
-      }
-      if (b.dataset.pinReset !== undefined && confirm('還原成預設密碼（js/data.js 的 adminPin）？')) { Store.del('pin'); flashSaved('✔ 已還原預設密碼'); render(); return; }
-      if (b.dataset.reset === 'all' && confirm('全部重設？分數、作答紀錄、加入名單、節目單揭曉進度都會清除。')) { LG.resetAll(getS().tableCount); flashSaved('✔ 已重設'); render(); return; }
-      if (b.dataset.reset === 'bank' && confirm('還原成預設題庫？目前題庫的修改會消失。')) { LG.resetBank(); ed = null; flashSaved('✔ 已還原'); render(); return; }
-      if (b.dataset.ed) {
-        const list = LG.getPath(ed, b.dataset.list), i = +b.dataset.i;
-        if (b.dataset.ed === 'add') list.push(tmplFor(b.dataset.list));
-        if (b.dataset.ed === 'del') { if (!confirm('確定刪除這一項？')) return; list.splice(i, 1); }
-        if (b.dataset.ed === 'up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
-        if (b.dataset.ed === 'down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
-        saveEd(true); render();
-      }
-    });
-
-    body.addEventListener('input', e => {
-      const t = e.target;
-      if (t.dataset.brand) {
-        const v = t.dataset.brand === 'ticker' ? t.value.split('\n').map(s => s.trim()).filter(Boolean) : t.value;
-        const b = { ...B(), [t.dataset.brand]: v, tickerVer: D.tickerVer };
-        clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => { Store.set('brand', b); flashSaved(); }, 400);
-        return;
-      }
-      if (tab !== 'bank') return;
-      if (t.dataset.p !== undefined && t.dataset.rerender === undefined) {
-        let v = t.value;
-        if (t.dataset.num !== undefined) v = v === '' ? undefined : Math.max(5, parseInt(v, 10) || 0) || undefined;
-        LG.setPath(ed, t.dataset.p, v);
-        const m = t.dataset.p.match(/^(song\.questions\.\d+)\.title$/);
-        if (m) { const q = LG.getPath(ed, m[1]); if (q.type === 'name') q.answers[0] = t.value; }
-        saveEd();
-      }
-      if (t.dataset.lines) { LG.getPath(ed, t.dataset.lines).lines = t.value.split('\n').map(s => s.trim()).filter(Boolean); saveEd(); }
-      if (t.dataset.ans0) { LG.getPath(ed, t.dataset.ans0).answers[0] = t.value; saveEd(); }
-      if (t.dataset.extra) {
-        const q = LG.getPath(ed, t.dataset.extra);
-        q.answers = [q.answers[0] || ''].concat(t.value.split(/[／\/]/).map(s => s.trim()).filter(Boolean));
-        saveEd();
-      }
-    });
-    body.addEventListener('change', async e => {
-      const t = e.target;
-      if (t.dataset.rerender !== undefined) {
-        LG.setPath(ed, t.dataset.p, t.value);
-        const m = t.dataset.p.match(/^(song\.questions\.\d+)\.type$/);
-        if (m) { const q = LG.getPath(ed, m[1]); q.answers[0] = t.value === 'name' ? q.title : ''; }
-        saveEd(true); render();
-      }
-      if (t.tagName === 'SELECT' && t.dataset.p && t.dataset.rerender === undefined) { LG.setPath(ed, t.dataset.p, t.value); saveEd(true); }
-      if (t.dataset.file && t.files[0]) {
-        flashSaved('上傳中…');
-        const id = await LG.Media.put(t.files[0]);
-        LG.setPath(ed, t.dataset.file, id);
-        saveEd(true); render();
-      }
-      if (t.id === 'tables') { const n = parseInt(t.value, 10); if (n >= 2 && n <= 60) { run('tables', { n }); flashSaved(); } }
-    });
-
-    Store.subscribe(k => {
-      if (k === 'conn') { showConn(); return; }
-      if (tab !== 'live') return;
-      if (document.activeElement && document.activeElement.matches('#body input, #body select')) return;
-      if (['state', 'ans', 'res', 'join', 'players', null].includes(k)) render();
-    });
-    setInterval(tick, 250);
     render();
   }
 

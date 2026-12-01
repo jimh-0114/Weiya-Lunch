@@ -1,12 +1,11 @@
 /* =========================================================
    尾牙午宴遊戲｜基本設定與「預設題庫」
-   題目來源：午宴題目.xlsx、尾牙午宴遊戲.docx（2026-11-23）
-   題目平常在「工作人員後台 → 題庫管理」編輯；
-   這裡的題目只在第一次使用、或按「還原預設題庫」時載入。
-   改了這裡的題目，記得把 bankVer +1，後台舊題庫才會換成新的。
+   題目來源：午宴題目.xlsx、尾牙午宴遊戲.docx（猜台詞 2026-12-01 換新題）
+   正式題目放在 Google 試算表（「金曲猜歌」「猜台詞」「知識王」分頁，GAS 讀）；
+   試算表那一關沒填、或沒連 GAS（示範模式）時，才用這裡的題目。
    ========================================================= */
 window.GAME_DATA = {
-  bankVer: 3,
+  bankVer: 4,
   eventTitle: '翰林時光機',
   eventSubtitle: '115年翰林台北分公司尾牙感恩餐會',
   // 手機掃 QR Code 開的網址（網頁放上網後填這裡；空白＝用大螢幕目前的網址）
@@ -19,7 +18,6 @@ window.GAME_DATA = {
     '本節目最終解釋權歸吳萬萊經理所有，如有疑問，那就有！',
     '本日課綱：吃飽、唱歌、拿紅包（108 課綱未收錄）'
   ],
-  adminPin: '0000',
   defaultScale: 110,
   tableCount: 22,
   quizPerPerson: true,          // 知識王每人一支手機（false＝每桌一支）
@@ -110,23 +108,23 @@ window.GAME_DATA = {
       '只打空格裡的字，不用空格、不用標點',
       '每題 30 秒，依答對字數計分；同分比總作答時間'
     ],
-    /* prompt：題目（＿ 是要猜的字）；answer：只放空格裡的字 */
+    /* prompt：題目（＿ 是要猜的字）；answer：只放空格裡的字；alt：其他也算對的寫法（可省略） */
     items: [
-      { src: 'media/drama-01.jpg', prompt: '＿＿',                         answer: '咕嚕' },
-      { src: 'media/drama-02.jpg', prompt: '要打＿＿＿＿＿',               answer: '去練舞室打' },
-      { src: 'media/drama-03.jpg', prompt: '為什麼我們＿＿＿＿＿＿',       answer: '三個不能一起' },
-      { src: 'media/drama-04.jpg', prompt: '是在＿＿',                     answer: '哈囉' },
-      { src: 'media/drama-05.jpg', prompt: '黑崎一郎＿＿＿ 黑崎依依＿＿＿＿＿', answer: '我愛你永遠都愛你' },
-      { src: 'media/drama-06.jpg', prompt: '光晞＿＿＿＿＿＿',             answer: '不行他不能捐' },
-      { src: 'media/drama-07.jpg', prompt: '皇上＿＿',                     answer: '駕崩' },
-      { src: 'media/drama-08.jpg', prompt: '＿＿',                         answer: '恰恰' },
-      { src: 'media/drama-09.jpg', prompt: '＿＿＿＿',                     answer: '是這樣嗎' },
-      { src: 'media/drama-10.jpg', prompt: '願逆風如解意＿＿＿＿＿',       answer: '容易莫摧殘' },
-      { src: 'media/drama-11.jpg', prompt: '從我＿＿到妳＿＿ 一共＿＿',   answer: '這邊那邊五步' },
-      { src: 'media/drama-12.jpg', prompt: '不被愛的那個＿＿＿＿＿',       answer: '才是第三者' },
-      { src: 'media/drama-13.jpg', prompt: '我不喜歡＿＿＿＿',             answer: '輸的感覺' },
-      { src: 'media/drama-14.jpg', prompt: '＿＿有用的話要＿＿幹嘛',       answer: '道歉警察' },
-      { src: 'media/drama-15.jpg', prompt: '可是＿＿我＿＿＿＿',           answer: '瑞凡回不去了' }
+      { src: 'media/drama-01.jpg', prompt: '＿＿＿＿',               answer: '咕嚕咕嚕' },
+      { src: 'media/drama-02.jpg', prompt: '要打＿＿＿＿＿',         answer: '去練舞室打' },
+      { src: 'media/drama-03.jpg', prompt: '哩西＿＿',               answer: '哩靠' },
+      { src: 'media/drama-04.jpg', prompt: '西哩＿＿',               answer: '哈嘍', alt: ['哈囉', '哈摟', '哈樓'] },
+      { src: 'media/drama-05.jpg', prompt: '黑崎一郎＿＿＿',         answer: '我愛你' },
+      { src: 'media/drama-06.jpg', prompt: '光晞不行＿＿＿＿',       answer: '他不能捐' },
+      { src: 'media/drama-07.jpg', prompt: '皇上＿＿',               answer: '駕崩' },
+      { src: 'media/drama-08.jpg', prompt: '齁裡＿＿＿',             answer: '去死啦', alt: ['企洗啦', '去洗啦'] },
+      { src: 'media/drama-09.jpg', prompt: '＿＿＿＿',               answer: '乾安ㄋㄟ', alt: ['乾安捏', '敢按呢', '甘安捏', '敢安捏', '乾按呢', '甘按呢', '敢ㄤㄋㄟ', '是這樣嗎'] },
+      { src: 'media/drama-10.jpg', prompt: '好可怕喔＿＿＿＿＿＿',   answer: '你不土會死ㄟ', alt: ['你不土會死耶', '你不土會死欸', '你不土會死誒', '你不吐會死耶'] },
+      { src: 'media/drama-11.jpg', prompt: '＿＿＿',                 answer: '不要吵' },
+      { src: 'media/drama-12.jpg', prompt: '不被愛的那個＿＿＿＿＿', answer: '才是第三者' },
+      { src: 'media/drama-13.jpg', prompt: '這就是＿＿的味道',       answer: '嘉明' },
+      { src: 'media/drama-14.jpg', prompt: '＿＿＿＿＿＿＿康永哥',   answer: '他叫我洗馬桶ㄟ', alt: ['他叫我洗馬桶欸', '他叫我洗馬桶耶', '他叫我洗馬桶誒'] },
+      { src: 'media/drama-15.jpg', prompt: '＿＿＿＿＿＿＿＿＿＿我了解', answer: '北女生排擠是我的命運', alt: ['被女生排擠是我的命運'] }
     ]
   },
 

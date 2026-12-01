@@ -190,9 +190,21 @@
     b.quiz.parts.forEach(p => p.items.forEach(q => { q.opts = q.opts || ['', '', '', '']; }));
     return b;
   }
+  // 題目以 Google 試算表為準（GAS 讀「金曲猜歌」「猜台詞」「知識王」分頁送來，sheet: true）；
+  // 試算表沒填的關卡、或示範模式，用 data.js 的題目
+  const fixSrc = (src, dir) => { src = String(src || '').trim(); return !src || /[\/:]/.test(src) ? src : dir + src; };
+  let bankMemo = { saved: undefined, b: null };
   function bank() {
-    const saved = Store.get('bank');
-    return fixBank(saved && saved.ver === D.bankVer && saved.song && saved.drama && saved.quiz ? saved : defaultBank());
+    const saved = Store.get('bank'), key = saved && saved.sheet ? JSON.stringify(saved) : '';
+    if (bankMemo.b && bankMemo.saved === key) return bankMemo.b;
+    const b = defaultBank();
+    bankMemo = { saved: key, b };
+    if (saved && saved.sheet) {
+      if (saved.song && saved.song.length) b.song.questions = saved.song.map(q => Object.assign(q, { src: fixSrc(q.src, 'audio/') }));
+      if (saved.drama && saved.drama.length) b.drama.items = saved.drama.map(q => Object.assign(q, { src: fixSrc(q.src, 'media/') }));
+      if (saved.quiz && saved.quiz.length) b.quiz.parts = saved.quiz;
+    }
+    return fixBank(b);
   }
   function saveBank(b) { b.ver = D.bankVer; Store.set('bank', b); }
   function resetBank() { Store.del('bank'); }
@@ -277,7 +289,7 @@
     '裏': '裡', '爲': '為', '着': '著', '喫': '吃', '麽': '麼', '么': '麼', '衆': '眾', '羣': '群', '份': '分'
   };
   function normalize(str) {
-    const s = String(str || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+    const s = String(str || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}ˉˊˇˋ˙]/gu, '');
     return Array.from(s).map(c => VARIANTS[c] || c).join('');
   }
   function lev(a, b) {
@@ -303,12 +315,28 @@
       return tol > 0 && lev(input, a) <= tol;
     });
   }
-  // 八點檔：逐字比對，同位置同字算一個字
+  // 猜台詞：逐字比對。同位置同字算一個字；少打或多打一個字，後面照順序對得上也算
+  // q.alt：其他也算對的寫法（例如 ㄟ／欸／耶），取對最多字的那個
+  function matchChars(a, b) {
+    let pos = 0;
+    a.forEach((c, i) => { if (b[i] === c) pos++; });
+    if (b.length > a.length + 2) return pos;           // 亂打一長串不給順序分
+    const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+    for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+      dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
+    return Math.max(pos, dp[a.length][b.length]);
+  }
   function dramaChars(q, text) {
-    const a = Array.from(normalize(q.answer)), b = Array.from(normalize(text));
-    let n = 0;
-    a.forEach((c, i) => { if (b[i] === c) n++; });
-    return { chars: n, full: a.length };
+    const b = Array.from(normalize(text)), full = Array.from(normalize(q.answer)).length;
+    let best = 0;
+    [q.answer, ...(q.alt || [])].filter(Boolean).forEach(ans => {
+      const a = Array.from(normalize(ans));
+      if (!a.length) return;
+      const n = matchChars(a, b);
+      const exact = n === a.length && b.length === a.length;
+      best = Math.max(best, exact ? full : Math.min(full - 1, Math.round(n / a.length * full)));
+    });
+    return { chars: best, full };
   }
   const pointsFor = (ms, lim) => Math.round(1000 - 500 * Math.min(Math.max(ms / lim, 0), 1));
   const charLen = str => Array.from(normalize(str)).length;
@@ -407,6 +435,9 @@
     }
     async function url(src) {
       if (!src) return '';
+      // Google 雲端硬碟的圖片分享連結 → 可以直接顯示的網址（檔案要設「知道連結的任何人」）
+      const dv = /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?.*id=)([\w-]{20,})/.exec(src);
+      if (dv) return 'https://lh3.googleusercontent.com/d/' + dv[1];
       if (!src.startsWith('idb:')) return src;
       if (urls[src]) return urls[src];
       const rec = await get(src).catch(() => null);

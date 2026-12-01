@@ -701,3 +701,15 @@ body.is-preview .bottom button { pointer-events: none; }
 /* 知識王：每題公布後的目前第一名 */
 .leader { margin-top: .5em; padding: .3em 1.4em; border-radius: 999px; background: #fff6e0; box-shadow: inset 0 0 0 2px var(--gold); font-size: 1.15em; font-weight: 800; color: var(--ink); }
 .leader b { font-family: var(--font-show); color: var(--red); font-size: 1.2em; }
+/* 12-01 猜台詞：圖片下方顯示題目，空格畫成格子 */
+.screen main .drama-tv.ask { height: 34vh; }
+.drama-answer .a em.bl, .pq .ask em.bl { display: inline-block; width: .82em; height: .82em; margin: 0 .06em; vertical-align: -.08em;
+  border: .07em solid var(--red); border-radius: .14em; background: rgba(255,255,255,.7); }
+/* 12-01 拿掉後台：台上筆電操作 */
+.screen.slim { --bar-h: 52px; }
+.bottom .tool.txt, .screen.slim .bottom .tool.txt { width: auto; height: 2.2em; padding: 0 .9em; font-size: 1em; font-weight: 800; border-radius: 10px; white-space: nowrap; }
+.screen.slim .bottom .primary, .bottom .primary { font-size: 1.25em; padding: .35em 1.6em; border-radius: 12px; }
+.screen.slim .bottom #homeWrap { order: -1; }
+.tcell[data-flip] { cursor: pointer; }
+.tcell[data-flip]:hover { outline: 3px solid var(--gold, #f2b33d); outline-offset: 1px; }
+.screen main .drama-tv.small { height: 26vh; }
