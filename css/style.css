@@ -729,3 +729,9 @@ body.is-preview .bottom button { pointer-events: none; }
   .quiz-q.xlong { font-size: 1.3em; }
   .timer-row { margin-top: .6em; }
 }
+/* 12-01 時光快報移到畫面最上面（節目單時），比較明顯 */
+.bottom .spacer { flex: 1; }
+.ticker.top { position: relative; z-index: 4; flex: none; height: 2.1em; font-size: 1.05em; border-bottom: .12em solid var(--red); }
+.ticker.top[hidden] { display: none; }
+.ticker.top .track span { font-size: 1em; }
+.screen.has-ticker .frame { top: calc(2.2em + 1.2vh); }

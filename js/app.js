@@ -207,13 +207,14 @@
     let S = getS();
     app.innerHTML = `
       <div class="screen">
+        <div class="ticker top" id="tickerTop" hidden><span class="tag">時光快報</span><div class="ticker-view"><div class="track" id="track"></div></div></div>
         <div class="frame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
         <div class="topbar"><span class="logo" id="logo"></span><span class="game" id="game"></span></div>
         <main id="stage"></main>
         <div class="bottom">
           <span class="tools" id="toolsMore"></span>
           <span id="homeWrap"></span>
-          <div class="ticker"><span class="tag">時光快報</span><div class="ticker-view"><div class="track" id="track"></div></div></div>
+          <span class="spacer"></span>
           <span id="nextWrap"></span>
         </div>
       </div>
@@ -253,8 +254,11 @@
       const showHome = S.mode !== 'lobby' || onEnding;
       $('#homeWrap').innerHTML = showHome ? `<button class="tool txt" id="home" title="回節目單（H）">${onEnding ? '↩ 返回' : '🏠 節目單'}</button>` : '';
       $('.bottom').classList.toggle('has-home', showHome);
-      $('.bottom').classList.toggle('no-ticker', !(S.mode === 'lobby' && !onEnding));
-      $('.screen').classList.toggle('slim', S.mode !== 'lobby');
+      // 時光快報：節目單時放在畫面最上面
+      const showTicker = S.mode === 'lobby' && !onEnding && !S.lobby.cover;
+      $('#tickerTop').hidden = !showTicker;
+      $('.screen').classList.toggle('has-ticker', showTicker);
+      $('.screen').classList.add('slim');
       const h = $('#home');
       if (h) h.onclick = () => run(onEnding ? 'unfinish' : 'home');
       // 左下工具：只放現在用得到的
