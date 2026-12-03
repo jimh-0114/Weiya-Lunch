@@ -142,6 +142,8 @@ window.GAME_DATA = {
 
   /* ---------- 第 3 關：誰是知識王（每人一支手機） ---------- */
   quiz: {
+    // 題目配圖：第幾題（30 題連續編號）→ 圖檔（放 media 資料夾）
+    images: { 2: 'media/quiz-02.jpg' },
     title: '誰是知識王',
     timeLimit: 30,
     rules: [

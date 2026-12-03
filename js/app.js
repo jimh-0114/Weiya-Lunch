@@ -512,6 +512,10 @@
         const rk = LG.ranking(S, g), lead = rk.filter(r => r.rank === 1 && r.score > 0);
         if (lead.length) foot += `<div class="leader enter">👑 目前第一名：<b>${lead.slice(0, 3).map(r => esc(LG.whoName(S, r.who))).join('、')}${lead.length > 3 ? ` 等 ${lead.length} 人` : ''}</b>（${lead[0].score} 分）</div>`;
       }
+      // 有配圖：題目在上，左圖右選項
+      const img = q.img || (D.quiz.images || {})[st.qi + 1];
+      if (img) return `${head(g, q)}<div class="quiz-q xlong enter">${esc(q.q)}</div>
+        <div class="quiz-row"><div class="quiz-img enter"><img src="${esc(img)}" alt=""></div>${opts}</div>${foot}`;
       return `${head(g, q)}<div class="quiz-q ${q.q.length > 60 ? 'xlong' : q.q.length > 34 ? 'long' : ''} enter">${esc(q.q)}</div>${opts}${foot}`;
     }
 
