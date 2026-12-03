@@ -185,6 +185,11 @@
   }
   function fixBank(b) {
     b.song.questions = (b.song.questions || []).map(q => Object.assign({ answers: [''], lines: [], times: [] }, q));
+    // 歌詞輪播秒數：試算表沒填就用 data.js 對好的
+    b.song.questions.forEach(q => {
+      const t = (D.song.lyricTimes || {})[String(q.src || '').split('/').pop()];
+      if (q.type === 'lyric' && !(q.times || []).length && t && t.length === q.lines.length) q.times = t.slice();
+    });
     b.drama.items = b.drama.items || [];
     b.quiz.parts = (b.quiz.parts || []).map(p => Object.assign({ items: [] }, p));
     b.quiz.parts.forEach(p => p.items.forEach(q => { q.opts = q.opts || ['', '', '', '']; }));
@@ -258,7 +263,10 @@
     const p = Store.get(`players:${s.sid}:${who}`);
     return p && p.name ? p.name : '（未命名）';
   }
-  const joinedCount = (s, g) => PER_PERSON[g] ? Object.keys(Store.children(`players:${s.sid}`)).length : Object.keys(Store.children(`join:${s.sid}`)).length;
+  // 加入名單：金曲一份；從金曲換到猜台詞要重新選桌號，所以猜台詞另一份
+  const joinKey = (s, g) => g === 'drama' ? `join:${s.sid}-drama` : `join:${s.sid}`;
+  const joinedTables = (s, g) => Object.keys(Store.children(joinKey(s, g)));
+  const joinedCount = (s, g) => PER_PERSON[g] ? Object.keys(Store.children(`players:${s.sid}`)).length : joinedTables(s, g).length;
 
   const ansKey = (s, g, qi, who) => `ans:${s.sid}:${g}:${qi}` + (who ? ':' + who : '');
   const resKey = (s, g, qi, who) => `res:${s.sid}:${g}` + (qi != null ? ':' + qi : '') + (who ? ':' + who : '');
@@ -305,6 +313,8 @@
   function judgeSong(q, text) {
     let input = normalize(text);
     if (!input) return false;
+    // 猜歌詞：要跟答案完全一樣（不算空格、標點），少打、打錯一個字都不給分
+    if (q.type === 'lyric') return (q.answers || []).filter(Boolean).some(ans => normalize(ans) === input);
     String(q.artist || '').split(/[、,，&＆\/]/).map(normalize).filter(Boolean)
       .forEach(a => { if (input !== a) input = input.split(a).join(''); });
     return (q.answers || []).filter(Boolean).some(ans => {
@@ -340,15 +350,20 @@
   }
   const pointsFor = (ms, lim) => Math.round(1000 - 500 * Math.min(Math.max(ms / lim, 0), 1));
   const charLen = str => Array.from(normalize(str)).length;
+  const secsLeft = (ms, lim) => Math.max(0, Math.ceil((lim - ms) / 1000));
+  const songPoints = (q, ms, lim) => secsLeft(ms, lim) + charLen(q.answers[0]);
 
   function grade(g, q, a, ms, lim) {
-    if (g === 'song') { const ok = judgeSong(q, a.text); return { correct: ok, points: ok ? pointsFor(ms, lim) : 0 }; }
-    if (g === 'drama') { const r = dramaChars(q, a.text); return { correct: r.chars === r.full, points: r.chars, full: r.full }; }
+    // 金曲：答對＝送出時剩下的秒數＋答案字數（一個字一分）；猜歌詞要完全打對
+    if (g === 'song') { const ok = judgeSong(q, a.text); return { correct: ok, points: ok ? songPoints(q, ms, lim) : 0 }; }
+    // 猜台詞：跟金曲一樣，全對才得分＝剩下的秒數＋字數
+    if (g === 'drama') { const r = dramaChars(q, a.text), ok = r.chars === r.full; return { correct: ok, points: ok ? secsLeft(ms, lim) + r.full : 0, full: r.full }; }
     if (g === 'quiz') { const ok = a.c === q.answer; return { correct: ok, points: ok ? pointsFor(ms, lim) : 0 }; }
     return { correct: false, points: 0 };
   }
   function pointsWhen(g, q, r, correct, lim) {
-    if (g === 'drama') return correct ? (r.full || charLen(q.answer)) : (r.override === undefined ? r.points : 0);
+    if (g === 'drama') return correct ? secsLeft(r.ms, lim) + (r.full || charLen(q.answer)) : 0;
+    if (g === 'song') return correct ? songPoints(q, r.ms, lim) : 0;
     return correct ? pointsFor(r.ms, lim) : 0;
   }
 
@@ -466,7 +481,7 @@
     D, Store, now, GAME_KEYS, PER_PERSON, getState, saveState, ensureState, resetAll, defaultState,
     bank, saveBank, resetBank, defaultBank, Media,
     questions, question, partOf, limitOf, isLyric, correctText,
-    tableWho, whoList, whoName, joinedCount, ansKey, resKey, rankKey, answersOf,
+    tableWho, whoList, whoName, joinKey, joinedTables, joinedCount, ansKey, resKey, rankKey, answersOf,
     deadline, remainingMs, preMs, toSec, normalize, judgeSong, dramaChars, charLen, pointsFor,
     computeResults, flipResult, ranking, saveRanking,
     esc, $, getPath, setPath, lineText, lineStar

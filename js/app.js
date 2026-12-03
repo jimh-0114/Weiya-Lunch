@@ -14,8 +14,9 @@
   const baseUrl = location.origin + location.pathname;
   const playerUrl = (D.playerUrl || baseUrl).replace(/\?.*$/, '') + '?play';
   const REMOTE = Store.mode !== 'local';
-  // 正式連線時，題目提前 4 秒發布：大家先倒數，手機才來得及收到，起跑點一致
-  const LEAD = REMOTE ? 4000 : 0;
+  // 正式連線時，題目提前發布：大家先倒數，手機才來得及收到，起跑點一致
+  // 金曲：倒數 3 秒（大螢幕嗶嗶嗶）；猜台詞、知識王不倒數，題目出來就開始 30 秒
+  const leadOf = g => g === 'song' ? 3000 : 0;
 
   const GAMES = [
     // c：卡片外框與標籤色、c2：內框色（茄芷袋配色）
@@ -25,7 +26,7 @@
   ];
   const GAME = Object.fromEntries(GAMES.map((g, i) => [g.key, { ...g, no: i + 1 }]));
   const MODE_NAME = { lobby: '節目單', song: D.song.title, drama: D.drama.title, quiz: D.quiz.title };
-  const UNIT = { song: '分', drama: '字', quiz: '分' };
+  const UNIT = { song: '分', drama: '分', quiz: '分' };
   const LETTERS = ['A', 'B', 'C', 'D'];
   const isGame = m => LG.GAME_KEYS.includes(m);
 
@@ -57,7 +58,7 @@
   /* 大螢幕與後台：只訂閱目前需要的資料（現在這一題的作答、結果、加入名單） */
   function syncWatch(S) {
     if (!REMOTE || !S) return;
-    const want = [`join:${S.sid}`, `players:${S.sid}`];
+    const want = [LG.joinKey(S, 'song'), LG.joinKey(S, 'drama'), `players:${S.sid}`];
     if (isGame(S.mode)) want.push(LG.resKey(S, S.mode));
     if (isGame(S.mode) && S[S.mode].qi >= 0) want.push(LG.ansKey(S, S.mode, S[S.mode].qi));
     Store.watchingKeys().filter(k => /^(join|players|res|ans):/.test(k) && !want.includes(k)).forEach(k => Store.unwatch(k));
@@ -76,7 +77,7 @@
     Store.del(LG.resKey(s0, g, n));
     update(s => {
       const q = LG.question(g, n);
-      Object.assign(s[g], { qi: n, phase: LG.isLyric(g, q) ? 'listen' : 'question', startedAt: LG.now() + LEAD, closedAt: 0 });
+      Object.assign(s[g], { qi: n, phase: LG.isLyric(g, q) ? 'listen' : 'question', startedAt: LG.now() + leadOf(g), closedAt: 0 });
     });
   }
 
@@ -158,19 +159,11 @@
       case 'intro': update(s => { s[g].phase = 'intro'; }); break;
       case 'partGo': update(s => { s[g].phase = 'part'; s[g].next = o.n; }); break;
       case 'go': startQuestion(g, o.n); break;
-      case 'answer': update(s => { if (s[g].phase === 'listen') { s[g].phase = 'question'; s[g].startedAt = LG.now() + LEAD; s[g].closedAt = 0; } }); break;
+      // 猜歌詞：歌放完（或按開始作答）就直接開放作答，不再倒數
+      case 'answer': update(s => { if (s[g].phase === 'listen') { s[g].phase = 'question'; s[g].startedAt = LG.now(); s[g].closedAt = 0; } }); break;
       case 'replay': update(s => { s[g].replay = (s[g].replay || 0) + 1; }); break;
       case 'close': update(s => { if (!s[g].closedAt) s[g].closedAt = LG.now(); }); break;
-      case 'reveal': {
-        const s = getS();
-        if (s[g].phase !== 'question') break;
-        if (!s[g].closedAt) s[g].closedAt = Math.min(LG.now(), LG.deadline(s, g) || LG.now());
-        Store.set(LG.resKey(s, g, s[g].qi), LG.computeResults(s, g));
-        LG.saveRanking(s, g);
-        s[g].phase = 'reveal';
-        LG.saveState(s);
-        break;
-      }
+      case 'reveal': revealNow(g); break;
       case 'ranking': update(s => { s[g].phase = 'ranking'; }); break;
       case 'final': update(s => { s[g].phase = 'final'; }); break;
       case 'flip': { const s = getS(); LG.flipResult(s, g, s[g].qi, o.who); LG.saveRanking(s, g); break; }
@@ -182,6 +175,32 @@
         break;
       }
     }
+  }
+
+  // 公布解答：先向資料庫重抓一次這題的作答，最後幾秒送出的答案才不會漏掉
+  let revealing = false;
+  async function revealNow(g) {
+    if (revealing) return;
+    revealing = true;
+    try {
+      const s0 = getS(), qi = s0[g].qi;
+      if (s0[g].phase !== 'question') return;
+      if (REMOTE) await Promise.race([Store.fetch(LG.ansKey(s0, g, qi)).catch(() => {}), new Promise(r => setTimeout(r, 4000))]);
+      const s = getS();
+      if (s.mode !== g || s[g].phase !== 'question' || s[g].qi !== qi) return;
+      if (!s[g].closedAt) s[g].closedAt = Math.min(LG.now(), LG.deadline(s, g) || LG.now());
+      Store.set(LG.resKey(s, g, qi), LG.computeResults(s, g));
+      LG.saveRanking(s, g);
+      s[g].phase = 'reveal';
+      LG.saveState(s);
+    } finally { revealing = false; }
+  }
+  // 公布後才到的答案：補算進這題結果
+  function addLateAnswers(s, g) {
+    const qi = s[g].qi, ans = LG.answersOf(s, g, qi), res = Store.children(LG.resKey(s, g, qi));
+    if (!Object.keys(ans).some(w => !res[w])) return;
+    Store.set(LG.resKey(s, g, qi), LG.computeResults(s, g));
+    LG.saveRanking(s, g);
   }
 
   function toast(msg) {
@@ -218,10 +237,32 @@
           <span id="nextWrap"></span>
         </div>
       </div>
+      <div class="cd" id="cd" hidden><span></span></div>
       <canvas id="confetti"></canvas>
       <audio id="clip" preload="auto"></audio>`;
     const stage = $('#stage'), clip = $('#clip');
     let viewKey = '', wasOpen = false, clipKey = '', replayN = null, openedSeen = null, justFlipped = false;
+    let resSig = '', lastCd = 0, autoKey = '';
+
+    // 倒數嗶聲（瀏覽器要先有一次點擊或按鍵才准出聲，台上按「下一題」就會解鎖）
+    let actx = null;
+    const unlockAudio = () => {
+      try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {}
+    };
+    addEventListener('pointerdown', unlockAudio);
+    addEventListener('keydown', unlockAudio);
+    function beep() {
+      unlockAudio();
+      if (!actx) return;
+      const t = actx.currentTime, o = actx.createOscillator(), v = actx.createGain();
+      o.type = 'square'; o.frequency.value = 1000;
+      v.gain.setValueAtTime(0.0001, t);
+      v.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
+      v.gain.setValueAtTime(0.35, t + 0.16);
+      v.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      o.connect(v).connect(actx.destination);
+      o.start(t); o.stop(t + 0.25);
+    }
 
     stage.addEventListener('click', e => {
       // 解答畫面：點某一桌改判對／錯（系統判錯但其實對，例如同音字）
@@ -334,13 +375,14 @@
           <ol class="rules">${D[g].rules.map(r => `<li>${esc(r)}</li>`).join('')}</ol></div>
         <div style="text-align:center"><div class="ticket-qr enter"><div class="tq-head">${per ? '每人掃碼作答' : '每桌掃碼作答'}</div>
           <div class="qr" id="qr"></div>
-          <div class="tq-foot">已加入 <b data-joined>0</b>${per ? ' 人' : ` / ${S.tableCount} 桌`}</div></div></div></div>`;
+          <div class="tq-foot">已加入 <b data-joined>0</b>${per ? ' 人' : ` / ${S.tableCount} 桌`}</div></div>
+          ${per ? '' : `<div class="joined-tables">${Array.from({ length: S.tableCount }, (_, i) => `<span data-jt="${LG.tableWho(i + 1)}">${i + 1}</span>`).join('')}</div>`}</div></div>`;
     }
     function viewPart(g) {
       const [a, b] = splitPart(LG.partOf(g, LG.question(g, S[g].next)));
       return `<div class="burst"></div>
         <div class="marquee sign enter"><div class="kicker neon">${esc(a)}</div><div class="hero pop">${esc(b)}</div></div>
-        ${S[g].next === 0 && !LG.PER_PERSON[g] ? '' : `<div class="part-qr enter"><div class="qr" id="qr"></div><span>還沒加入的請掃碼</span></div>`}`;
+        ${S[g].next === 0 || LG.PER_PERSON[g] ? '' : `<div class="part-qr enter"><div class="qr" id="qr"></div><span>還沒加入的請掃碼</span></div>`}`;
     }
     function head(g, q) {
       const st = S[g], n = LG.questions(g).length, part = splitPart(LG.partOf(g, q))[1];
@@ -351,8 +393,10 @@
         <div class="tbar"><i data-bar style="width:100%"></i></div>
         <div class="dial" data-dial><span data-sec></span></div></div>`;
 
-    function tableGrid(g, res, unitFn) {
-      const cols = g === 'drama' ? Math.min(12, Math.ceil(S.tableCount / 2)) : S.tableCount > 40 ? 10 : S.tableCount > 24 ? 9 : S.tableCount > 12 ? 8 : 4;
+    // full：答案完整顯示（猜歌詞答案長，不截斷）
+    function tableGrid(g, res, unitFn, full) {
+      const cols = full ? (S.tableCount > 24 ? 9 : S.tableCount > 12 ? 8 : 4)
+        : g === 'drama' ? Math.min(12, Math.ceil(S.tableCount / 2)) : S.tableCount > 40 ? 10 : S.tableCount > 24 ? 9 : S.tableCount > 12 ? 8 : 4;
       let cells = '';
       for (let t = 1; t <= S.tableCount; t++) {
         const r = res[LG.tableWho(t)];
@@ -361,7 +405,7 @@
           <div class="tn"><span>${t} 桌</span><span>${r ? (r.points > 0 ? unitFn(r) : '✘') : '—'}</span></div>
           <div class="tx">${r ? esc(r.text) : '未作答'}</div></div>`;
       }
-      return `<div class="tgrid" style="--cols:${cols}">${cells}</div>`;
+      return `<div class="tgrid ${full ? 'full' : ''}" style="--cols:${cols}">${cells}</div>`;
     }
 
     function viewRanking(g) {
@@ -383,7 +427,7 @@
       return `<div class="spot l"></div><div class="spot r"></div>
         <div class="caption rank-title enter">👑 最終排名</div>
         <div class="podium">${p(1)}${p(0)}${p(2)}</div>
-        <div class="others">${list.slice(3, 8).map(r => `${r.rank}. ${name(r)}（${r.score}）`).join('　')}</div>`;
+        <div class="others">${list.slice(3, 8).map(r => `<span><b>${r.rank}</b>${name(r)}<i>${r.score}</i></span>`).join('')}</div>`;
     }
 
     /* ---- 金曲 ---- */
@@ -392,12 +436,12 @@
       if (st.phase === 'intro' || (!q && st.phase !== 'part')) return viewIntro(g);
       if (st.phase === 'part') return viewPart(g);
       if (st.phase === 'ranking' || st.phase === 'final') return viewRanking(g);
+      // 猜歌詞（第二部分）：歌詞輪播，不顯示歌名、歌手；最後一句（下一句就是答案）加星星
       if (st.phase === 'listen') {
-        const lines = q.lines || [], timed = (q.times || []).length > 0;
-        return `${head(g, q)}<div class="ktv prompter ${timed ? 'timed at-title' : 'all'} enter">
-            <div class="pr-title" data-prtitle><span class="t">${esc(q.title)}</span><span class="a">${esc(q.artist || '')}</span></div>
+        const lines = q.lines || [], last = lines.length - 1;
+        return `${head(g, q)}<div class="ktv prompter timed carousel enter">
             <div class="pr-view"><div class="pr-lines" data-prlines>${lines.map((l, i) =>
-              `<div class="pl ${LG.lineStar(l) ? 'star' : ''}" data-li="${i}">${esc(LG.lineText(l))}${LG.lineStar(l) ? '<i>★</i>' : ''}</div>`).join('')}</div></div>
+              `<div class="pl ${i === last ? 'star' : ''}" data-li="${i}">${esc(LG.lineText(l))}${i === last ? '<i>★</i>' : ''}</div>`).join('')}</div></div>
             ${blanksHTML(q.answers[0])}</div>
           <div class="listen-tip">🎧 仔細聽！歌曲停下來後，打出下一句</div>`;
       }
@@ -406,16 +450,23 @@
             <div class="vinyl-wrap"><div class="vinyl" id="vinyl"><span class="hole"></span></div><div class="notes"><i>♪</i><i>♫</i><i>♪</i></div></div>
             <div class="caption">聽前奏<br>猜歌名！</div></div>${timerHTML(g)}`;
         const ls = (q.lines || []).slice(-2);
-        return `${head(g, q)}<div class="ktv enter"><div class="ktv-song">♪ ${esc(q.title)} ♪</div>
+        return `${head(g, q)}<div class="ktv enter">
             ${ls.length > 1 ? `<div class="ktv-prev">${esc(LG.lineText(ls[0]))}</div>` : ''}
             <div class="ktv-line">${esc(LG.lineText(ls[ls.length - 1] || ''))}</div>
             ${blanksHTML(q.answers[0])}<div class="muted">下一句是什麼？（${LG.charLen(q.answers[0])} 個字）</div></div>${timerHTML(g)}`;
       }
       const res = Store.children(LG.resKey(S, g, st.qi));
       const okN = Object.values(res).filter(r => r.correct).length;
+      // 猜歌詞解答：比照猜台詞，上一句接著紅字答案，下面列各桌
+      if (q.type === 'lyric') {
+        const lastLine = LG.lineText((q.lines || []).slice(-1)[0] || '');
+        return `${head(g, q)}<div class="drama-answer lyric-answer on"><div class="da">
+            <span class="prev">${esc(lastLine)}</span><span class="a"><em>${esc(LG.correctText(g, q))}</em></span></div></div>
+          <div class="okline">答對 <b>${okN}</b> 桌</div>${tableGrid(g, res, r => '+' + r.points, true)}`;
+      }
       return `${head(g, q)}<div class="marquee reveal-sign enter"><div class="lbl">正確答案</div>
           <div class="ans pop">${esc(LG.correctText(g, q))}</div>
-          <div class="who">${q.type === 'name' ? esc(q.artist) : `《${esc(q.title)}》${esc(q.artist || '')}`}</div></div>
+          <div class="who">${esc(q.artist)}</div></div>
         <div class="okline">答對 <b>${okN}</b> 桌</div>${tableGrid(g, res, r => '+' + r.points)}`;
     }
 
@@ -426,14 +477,13 @@
       if (st.phase === 'ranking' || st.phase === 'final') return viewRanking(g);
       const tv = small => `<div class="tv drama-tv ${small || ''} enter"><div class="tv-screen"><img id="di" alt="">
           <div class="placeholder" data-ph hidden><b>第 ${st.qi + 1} 題</b><span class="ph-note">找不到圖片（請到後台題庫管理上傳）</span></div></div></div>`;
-      if (st.phase === 'question') return `${head(g, q)}${tv('ask')}
-        <div class="drama-answer on"><div class="da"><span class="a">${fillPrompt(q.prompt, '')}</span></div></div>
-        <div class="drama-hint">只打空格裡的 <b>${LG.charLen(q.answer)}</b> 個字</div>${timerHTML(g)}`;
+      // 作答中：劇照放大（劇照上已經有字幕），下面不再放題目字
+      if (st.phase === 'question') return `${head(g, q)}${tv('big')}${timerHTML(g)}`;
       const res = Store.children(LG.resKey(S, g, st.qi));
       const okN = Object.values(res).filter(r => r.correct).length;
       return `${head(g, q)}${tv('small')}
         <div class="drama-answer on"><div class="da"><span class="a">${fillPrompt(q.prompt, q.answer)}</span></div></div>
-        <div class="okline">全對 <b>${okN}</b> 桌</div>${tableGrid(g, res, r => r.points + ' 字')}`;
+        <div class="okline">全對 <b>${okN}</b> 桌</div>${tableGrid(g, res, r => '+' + r.points)}`;
     }
 
     /* ---- 知識王 ---- */
@@ -479,15 +529,112 @@
         LG.Media.url(q.src).then(u => { if (u) img.src = u; else fail(); });
       }
       if (isGame(S.mode) && S[S.mode].phase === 'final') confetti();
+      // 頒獎台名字太長：字縮小到放得下一行
+      const fitNames = () => document.querySelectorAll('.podium .nm').forEach(el => {
+        let size = 1.7; el.style.fontSize = size + 'em';
+        while (size > .9 && el.scrollWidth > el.clientWidth + 1) { size -= .1; el.style.fontSize = size + 'em'; }
+      });
+      fitNames(); if (document.fonts) document.fonts.ready.then(fitNames);
       const da = $('.drama-answer .a');
       if (da) { const fit = () => fitOneLine(da, da.parentNode, 1.9); fit(); if (document.fonts) document.fonts.ready.then(fit); }
     }
 
+    // 金曲倒數 3、2、1：畫面中間大字＋嗶聲（猜歌名在題目前、猜歌詞在放歌前）
+    function patchCountdown() {
+      const st = S.song, on = S.mode === 'song' && ['question', 'listen'].includes(st.phase);
+      const ms = on ? st.startedAt - LG.now() : 0;
+      const sec = ms > 0 && ms <= 3500 ? Math.ceil(ms / 1000) : 0;
+      const cd = $('#cd');
+      if (sec !== lastCd) {
+        if (sec > 0) {
+          cd.hidden = false;
+          const sp = document.createElement('span'); sp.textContent = sec;
+          cd.replaceChildren(sp);
+          beep();
+        } else cd.hidden = true;
+        lastCd = sec;
+      }
+    }
+    // 三關都一樣：時間到（或按停止作答）後自己公布解答；等 2.5 秒讓最後送出的答案進來
+    function patchAuto() {
+      const g = S.mode, st = S[g], k = `${g}:${st.qi}:${st.startedAt}`;
+      if (st.phase !== 'question' || LG.preMs(S, g) > 0 || LG.remainingMs(S, g) > 0 || autoKey === k) return;
+      autoKey = k;
+      setTimeout(() => {
+        const s = getS();
+        if (s.mode === g && s[g].phase === 'question' && `${g}:${s[g].qi}:${s[g].startedAt}` === k) run('reveal');
+      }, 2500);
+    }
+
+    // 猜台詞作答時的背景音樂：網頁自己產生的輕快節拍（作答中播、時間到或公布就停）
+    const Bgm = (() => {
+      let timer = 0, next = 0, step = 0, out = null;
+      const BPM = 118, S16 = 60 / BPM / 4;
+      const BASS = [0, 0, 7, 7, 5, 5, 3, 7];               // 每拍的低音（半音）
+      const MEL = [12, null, 15, null, 19, 17, 15, null, 12, null, 10, 12, null, null, 7, null];
+      const hz = n => 196 * Math.pow(2, n / 12);           // G3 起算
+      function tone(t, f, dur, type, vol) {
+        const o = actx.createOscillator(), v = actx.createGain();
+        o.type = type; o.frequency.value = f;
+        v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(v).connect(out); o.start(t); o.stop(t + dur + .02);
+      }
+      function kick(t) {
+        const o = actx.createOscillator(), v = actx.createGain();
+        o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(45, t + .12);
+        v.gain.setValueAtTime(.9, t); v.gain.exponentialRampToValueAtTime(0.0001, t + .18);
+        o.connect(v).connect(out); o.start(t); o.stop(t + .2);
+      }
+      function hat(t, vol) {
+        const b = actx.createBuffer(1, actx.sampleRate * .04, actx.sampleRate), d = b.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+        const src = actx.createBufferSource(), f = actx.createBiquadFilter(), v = actx.createGain();
+        f.type = 'highpass'; f.frequency.value = 7000; v.gain.value = vol;
+        src.buffer = b; src.connect(f).connect(v).connect(out); src.start(t);
+      }
+      function sched() {
+        while (next < actx.currentTime + .15) {
+          const i = step % 16, bar = Math.floor(step / 16) % 8;
+          if (i % 4 === 0) kick(next);
+          hat(next, i % 2 ? .12 : .06);
+          if (i % 2 === 0) tone(next, hz(BASS[bar] - 12), S16 * 1.6, 'triangle', .35);
+          const m = MEL[i];
+          if (m != null && bar % 2 === 0) tone(next, hz(m + BASS[bar]), S16 * 1.8, 'square', .05);
+          next += S16; step++;
+        }
+      }
+      return {
+        on() {
+          unlockAudio();
+          if (!actx || timer) return;
+          out = actx.createGain(); out.gain.value = .5; out.connect(actx.destination);
+          next = actx.currentTime + .05; step = 0;
+          timer = setInterval(sched, 40); sched();
+        },
+        off() {
+          if (!timer) return;
+          clearInterval(timer); timer = 0;
+          const o = out; o.gain.setTargetAtTime(0.0001, actx.currentTime, .15); setTimeout(() => o.disconnect(), 800);
+        }
+      };
+    })();
+    function patchBgm() {
+      const st = S.drama;
+      const on = S.mode === 'drama' && st.phase === 'question' && LG.remainingMs(S, 'drama') > 0;
+      if (on) Bgm.on(); else Bgm.off();
+    }
+
     function patch() {
+      patchCountdown();
+      patchBgm();
       if (!isGame(S.mode)) return;
+      patchAuto();
       const g = S.mode, st = S[g];
       const joined = LG.joinedCount(S, g);
       document.querySelectorAll('[data-joined]').forEach(j => { j.textContent = joined; });
+      // 說明頁：已加入的桌號亮起來
+      const jt = document.querySelectorAll('[data-jt]');
+      if (jt.length) { const on = LG.joinedTables(S, g); jt.forEach(el => el.classList.toggle('on', on.includes(el.dataset.jt))); }
       if (st.phase === 'question') {
         const q = LG.question(g, st.qi), lim = LG.limitOf(g, q), ms = LG.remainingMs(S, g);
         const cnt = $('[data-count]'); if (cnt) cnt.textContent = Object.keys(LG.answersOf(S, g, st.qi)).length;
@@ -517,16 +664,19 @@
 
     /* ---------- 音檔與提詞機 ---------- */
     function setVinyl(on) { const v = $('#vinyl'); if (v) v.classList.toggle('playing', on); }
+    // 歌詞輪播：照每句開始秒數換句；沒有秒數就把整首平均分給每一句
     function prompterAt(sec) {
       const q = LG.question('song', S.song.qi), box = $('.prompter.timed');
       if (!box || !q) return;
-      const times = q.times || [];
-      let idx = -1;
+      const n = (q.lines || []).length, dur = clip.duration || 0;
+      let times = q.times || [];
+      if (times.filter(t => t != null).length < n && dur > 0) times = Array.from({ length: n }, (_, i) => i * dur / n);
+      let idx = 0;
       times.forEach((t, i) => { if (t != null && sec >= t) idx = i; });
-      box.classList.toggle('at-title', idx < 0);
-      box.querySelectorAll('.pl').forEach((el, i) => { el.classList.toggle('cur', i === idx); el.classList.toggle('past', i < idx); });
-      const cur = box.querySelector('.pl.cur'), lines = $('[data-prlines]');
-      if (cur && lines) lines.style.transform = `translateY(${-Math.max(0, cur.offsetTop - cur.offsetHeight)}px)`;
+      box.querySelectorAll('.pl').forEach((el, i) => { el.classList.toggle('cur', i === idx); el.classList.toggle('past', i < idx); el.classList.toggle('prev', i === idx - 1); });
+      const cur = box.querySelector('.pl.cur'), lines = $('[data-prlines]'), view = box.querySelector('.pr-view');
+      // 目前這句放在框的正中間
+      if (cur && lines && view) lines.style.transform = `translateY(${view.clientHeight / 2 - cur.offsetTop - cur.offsetHeight / 2}px)`;
     }
     function fitPrompter() {
       const box = $('.prompter.all .pr-lines'), view = $('.prompter.all .pr-view');
@@ -599,14 +749,18 @@
       if (k !== viewKey) {
         stage.classList.toggle('calm', viewKey.startsWith('lobby') && k.startsWith('lobby'));
         viewKey = k;
-        const keepAudio = S.mode === 'song' && (S.song.phase === 'question' || S.song.phase === 'listen');
-        if (!keepAudio) clip.pause();
+        // 猜歌名作答中繼續放；猜歌詞一進作答就停歌
+        const sq = S.mode === 'song' ? LG.question('song', S.song.qi) : null;
+        const keepAudio = S.mode === 'song' && (S.song.phase === 'listen' || (S.song.phase === 'question' && sq && sq.type === 'name'));
+        if (!keepAudio) { clip.pause(); setVinyl(false); }
         stage.innerHTML = { lobby: viewLobby, song: viewSong, drama: viewDrama, quiz: viewQuiz }[S.mode]();
+        if (isGame(S.mode)) resSig = JSON.stringify(Store.get(LG.resKey(S, S.mode)) || {});
         $('.screen').classList.toggle('on-cover', S.mode === 'lobby' && !!S.lobby.cover);
         $('#game').textContent = S.mode === 'lobby' ? '' : MODE_NAME[S.mode];
         afterBuild();
         fitPrompter();
-        if (document.fonts) document.fonts.ready.then(fitPrompter);
+        prompterAt(0);
+        if (document.fonts) document.fonts.ready.then(() => { fitPrompter(); prompterAt(0); });
       }
       if (S.mode === 'song' && ['question', 'listen'].includes(S.song.phase)) {
         const q = LG.question('song', S.song.qi);
@@ -643,10 +797,17 @@
     // 比較矮的螢幕（1366×768、1280×720）底部按鈕列占比較大，內容縮一點避免壓到
     const applyScale = () => { $('.screen').style.setProperty('--scale', getScale() / 100 * (innerHeight < 820 ? .92 : 1)); };
     addEventListener('resize', applyScale);
+    let brandSig = JSON.stringify(B());
     Store.subscribe(k => {
-      if (k === 'brand') viewKey = '';
+      if (k === 'brand' && JSON.stringify(B()) !== brandSig) { brandSig = JSON.stringify(B()); viewKey = ''; }
       // 改判後結果、排名要重畫（作答中、說明頁不重畫，避免 QR Code 閃）
-      if (k === 'res' && isGame(S.mode) && ['reveal', 'ranking', 'final'].includes(S[S.mode].phase)) viewKey = '';
+      // 內容真的變了才重畫：公布後資料庫回傳同一份結果時不要整頁閃一下
+      if (k === 'res' && isGame(S.mode) && ['reveal', 'ranking', 'final'].includes(S[S.mode].phase)) {
+        const sig = JSON.stringify(Store.get(LG.resKey(S, S.mode)) || {});
+        if (sig !== resSig) { resSig = sig; viewKey = ''; }
+      }
+      // 公布後才收到的答案補算進去
+      if (k === 'ans' && isGame(S.mode) && S[S.mode].phase === 'reveal') addLateAnswers(S, S.mode);
       if (k === 'scale' || k === null) applyScale();
       if (k !== 'conn') render();
     });
@@ -660,7 +821,8 @@
      ======================================================= */
   function Player() {
     const LS = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
-    let me = parseInt(params.get('t'), 10) || parseInt(LS.get('lg-table'), 10) || 0;
+    let me = 0;
+    const tKey = () => S && S.mode === 'drama' ? 'lg-tdrama:' + S.sid : 'lg-table';
     let pid = LS.get('lg-pid');
     if (!pid) { pid = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); LS.set('lg-pid', pid); }
     let pname = LS.get('lg-pname') || '';
@@ -682,7 +844,7 @@
 
     const header = g => LG.PER_PERSON[g]
       ? `<header><span class="tbadge"><i>👤</i>${esc(pname)}</span><button class="ghost small" data-rename>改名字</button></header>`
-      : `<header><span class="tbadge"><i>${me}</i>第 ${me} 桌</span><button class="ghost small" data-change>換桌號</button></header>`;
+      : `<header><span class="tbadge"><i>${me}</i>第 ${me} 桌</span></header>`;
     const center = (g, icon, big, small) => `${g !== null ? header(g) : ''}<div class="pcenter">
       <div class="icon">${icon}</div><div class="big caption">${big}</div><div class="small">${small || ''}</div></div>`;
 
@@ -690,7 +852,7 @@
       let b = '';
       for (let t = 1; t <= S.tableCount; t++) b += `<button data-t="${t}">${t}</button>`;
       return `<div class="p-hero">${logoBlocks(B().title)}<br><span class="bubble">午宴遊戲</span></div>
-        <p class="muted" style="text-align:center;margin:18px 0 0;font-weight:700">請選擇你的桌號<br>（金曲、猜台詞每桌只要一支手機作答）</p>
+        <p class="muted" style="text-align:center;margin:18px 0 0;font-weight:700">${S.mode === 'drama' ? '猜台詞開始了，請重新選擇桌號' : '請選擇你的桌號'}<br>（每桌只要一支手機作答）</p>
         <div class="tpick">${b}</div>`;
     }
     function viewName() {
@@ -708,7 +870,7 @@
       const st = S[g], q = LG.question(g, st.qi), n = LG.questions(g).length, who = whoFor(g);
       if (st.phase === 'intro' || (!q && st.phase !== 'part')) return center(g, GAME[g].icon, '準備好了嗎？', `${esc(GAME[g].name)}<br>題目開始後，這裡會出現作答畫面`);
       if (st.phase === 'part') return center(g, '📣', esc(splitPart(LG.partOf(g, LG.question(g, st.next)))[1]), esc(splitPart(LG.partOf(g, LG.question(g, st.next)))[0]) + '　準備開始');
-      if (st.phase === 'listen') return center(g, '🎧', '仔細聽歌', `《${esc(q.title)}》<br>歌曲停下來後，要打出下一句（${LG.charLen(q.answers[0])} 個字）`);
+      if (st.phase === 'listen') return center(g, '🎧', '仔細聽歌', `歌曲停下來後，要打出下一句（${LG.charLen(q.answers[0])} 個字）`);
       const chips = `<div class="chips"><span class="chip">第 ${st.qi + 1} / ${n} 題</span>${LG.partOf(g, q) ? `<span class="chip line">${esc(splitPart(LG.partOf(g, q))[1])}</span>` : ''}</div>`;
       if (st.phase === 'question') {
         const ms = LG.remainingMs(S, g);
@@ -727,7 +889,7 @@
           <div class="popts">${q.opts.map((o, i) => `<button class="popt o${i}" data-c="${LETTERS[i]}"><b>${LETTERS[i]}</b><span>${esc(o)}</span></button>`).join('')}</div>`;
         let ask;
         if (g === 'song' && q.type === 'name') ask = `<div class="ask">🎧 聽前奏，打出歌名</div>`;
-        else if (g === 'song') ask = `<div class="muted">《${esc(q.title)}》</div><div class="lyric-s">${esc(LG.lineText((q.lines || []).slice(-1)[0] || ''))}</div>
+        else if (g === 'song') ask = `<div class="lyric-s">${esc(LG.lineText((q.lines || []).slice(-1)[0] || ''))}</div>
           <div class="muted" style="font-size:.9rem;margin-top:4px">請打出下一句（${LG.charLen(q.answers[0])} 個字）</div>`;
         else ask = `<div class="ask">${fillPrompt(q.prompt, '')}</div>
           <div class="muted" style="font-size:.9rem;margin-top:4px">只打空格裡的 ${LG.charLen(q.answer)} 個字，不用空格和標點</div>`;
@@ -741,9 +903,6 @@
         const ans = g === 'quiz' ? `${q.answer}　${esc(q.opts[LETTERS.indexOf(q.answer)] || '')}` : esc(LG.correctText(g, q));
         if (r === undefined) return center(g, '⏳', '公布解答中…', '');
         if (!r) return center(g, '⌛', '這題沒作答', `正確答案：${ans}`);
-        if (g === 'drama') return r.correct
-          ? center(g, '🎉', `全對！<br><span class="pts">+${r.points} 字</span>`, `用時 ${(r.ms / 1000).toFixed(1)} 秒`)
-          : center(g, r.points ? '👍' : '😢', r.points ? `答對 ${r.points} / ${r.full} 字` : '答錯了', `你的答案：${esc(r.text)}<br>正確答案：${ans}`);
         return r.correct
           ? center(g, '🎉', `答對了！<br><span class="pts">+${r.points}</span>`, `用時 ${(r.ms / 1000).toFixed(1)} 秒`)
           : center(g, '😢', '答錯了', `你的答案：${esc(r.text)}<br>正確答案：${ans}`);
@@ -755,6 +914,8 @@
     function render() {
       S = LG.getState();
       if (!S) { pl.innerHTML = `<div class="pcenter"><div class="icon">⏳</div><div class="big caption">等待主持人開始</div></div>`; return; }
+      // 桌號：金曲一份；從金曲換到猜台詞要重新選（猜台詞另存一份）
+      me = parseInt(LS.get(tKey()), 10) || (tKey() === 'lg-table' ? parseInt(params.get('t'), 10) || 0 : 0);
       if (me > S.tableCount) me = 0;
       const g = isGame(S.mode) ? S.mode : null, st = g ? S[g] : null;
       // 題目或階段換了 → 清掉之前讀的資料
@@ -762,7 +923,8 @@
       if (newSig !== sig) { sig = newSig; mine = {}; }
       const per = g && LG.PER_PERSON[g];
       // 加入：每桌記一次桌號；知識王記名字
-      if (!per && me && joinSid !== S.sid) { joinSid = S.sid; Store.set(`join:${S.sid}:${LG.tableWho(me)}`, LG.now()); }
+      const jk = LG.joinKey(S, S.mode === 'drama' ? 'drama' : 'song');
+      if (!per && me && joinSid !== jk + me) { joinSid = jk + me; Store.set(`${jk}:${LG.tableWho(me)}`, LG.now()); }
       if (per && pname && regSid !== S.sid && !joining) {
         joining = true;
         const sid = S.sid, old = myWho(sid), slot = old ? +old.slice(1) : 0;
@@ -806,7 +968,9 @@
         if (!text) { if (box) box.focus(); return; }
         val = { text, at: LG.now() };
       }
-      Store.set(key, val);
+      // 送出後回頭確認資料庫有收到，沒收到再送一次（網路不穩時答案才不會不見）
+      const resend = (n) => Store.set(key, val).then(() => Store.fetch(key)).then(v => { if (!v && n > 0) return resend(n - 1); }).catch(() => { if (n > 0) setTimeout(() => resend(n - 1), 1500); });
+      resend(2);
       mine[key] = val;
       viewKey = ''; render();
     }
@@ -829,7 +993,7 @@
     pl.addEventListener('click', e => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.t) { me = +b.dataset.t; LS.set('lg-table', me); joinSid = ''; viewKey = ''; render(); }
+      if (b.dataset.t) { me = +b.dataset.t; LS.set(tKey(), me); joinSid = ''; viewKey = ''; render(); }
       if (b.dataset.change !== undefined) { me = 0; LS.del('lg-table'); viewKey = ''; render(); }
       if (b.dataset.rename !== undefined) { pname = ''; viewKey = ''; render(); }
       if (b.id === 'nameOk') {
